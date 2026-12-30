@@ -100,7 +100,7 @@ fun ProfileManager(profiles: Profiles, onClose: () -> Unit) {
                 }) { Text(addTitle) }
 
                 Text(stringResource(R.string.profile_networks), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.profile_networks_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.profile_networks_hint, nameOf(ProfileStore.DEFAULT_PROFILE)), style = MaterialTheme.typography.bodySmall)
                 WifiNameProblem()
                 val assignments = profiles.assignments
                 fun assignWifi(name: String) {
@@ -108,14 +108,6 @@ fun ProfileManager(profiles: Profiles, onClose: () -> Unit) {
                 }
                 for ((name, id) in assignments.wifis.entries.sortedBy { it.key.lowercase() }) {
                     Assignment(stringResource(R.string.place_wifi, name), nameOf(id)) { assignWifi(name) }
-                }
-                val otherWifi = stringResource(R.string.place_other_wifi)
-                Assignment(otherWifi, nameOf(assignments.otherWifi)) {
-                    assigning = Assigning(otherWifi, assignments.otherWifi) { store.assignOtherWifi(it) }
-                }
-                val mobile = stringResource(R.string.place_mobile)
-                Assignment(mobile, nameOf(assignments.mobile)) {
-                    assigning = Assigning(mobile, assignments.mobile) { store.assignMobile(it) }
                 }
                 val here = (currentPlace() as? Place.Wifi)?.name
                 if (here != null && here !in assignments.wifis) {
