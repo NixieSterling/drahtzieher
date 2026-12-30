@@ -62,6 +62,9 @@ second gVisor network stack that turns connections back into packets.
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
   Keystore. Error messages never contain values from a configuration.
+- **Editing:** `TunnelEditor` checks a configuration before it replaces the old one. Saving
+  the tunnel in use restarts the core with it. The editor blocks screenshots and never lets
+  Android store unsaved text, because it contains the private key.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
 
 ## Live view
