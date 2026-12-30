@@ -1,0 +1,22 @@
+# Build
+.gradle/
+.kotlin/
+build/
+*.apk
+*.aab
+*.aar
+*-sources.jar
+
+# Local environment
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Secrets and captures: never commit these
+*.jks
+*.keystore
+*.conf
+*.pcap
+*.pcapng
+.env

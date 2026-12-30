@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder: a wire that splits into two paths. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,78 L54,60 C54,48 40,50 40,34"
+        android:strokeWidth="5"
+        android:strokeColor="#F2B84B"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,60 C54,48 68,50 68,34"
+        android:strokeWidth="5"
+        android:strokeColor="#7A8791"
+        android:strokeLineCap="round" />
+</vector>
