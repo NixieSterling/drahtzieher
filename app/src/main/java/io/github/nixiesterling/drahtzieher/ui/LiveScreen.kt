@@ -168,7 +168,7 @@ private fun Details(connection: LiveConnection) {
         if (!connection.isDns) {
             Counter(stringResource(R.string.live_address), connection.ip)
             Counter(stringResource(R.string.live_port), connection.port.toString())
-            Counter(stringResource(R.string.live_route), routeText(connection.route))
+            Counter(stringResource(R.string.live_route), routeText(connection))
         }
         Counter(
             stringResource(R.string.live_started),
@@ -206,9 +206,8 @@ private fun stateText(connection: LiveConnection) = stringResource(
 )
 
 @Composable
-private fun routeText(route: String) = stringResource(
-    when (route) {
-        Mobile.RouteTunnel -> R.string.live_route_tunnel
+private fun routeText(connection: LiveConnection) = connection.tunnel.ifEmpty { null } ?: stringResource(
+    when (connection.route) {
         Mobile.RouteBlocked -> R.string.live_blocked
         else -> R.string.live_route_direct
     },

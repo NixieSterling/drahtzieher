@@ -1,18 +1,21 @@
 package engine
 
 import (
+	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestLogKeepsOpenConnections(t *testing.T) {
 	l := newConnectionLog()
-	open := l.add("TCP", netip.MustParseAddrPort("192.0.2.1:443"), "")
-	open.opened()
+	open := l.add("TCP", netip.MustParseAddrPort("192.0.2.1:443"))
+	open.opened(func() {})
 	for range 3 * maxConnections {
-		l.add("DNS", netip.MustParseAddrPort("192.0.2.2:53"), "").ended()
+		l.add("DNS", netip.MustParseAddrPort("192.0.2.2:53")).ended()
 	}
 	all := l.latest(10 * maxConnections)
 	if len(all) > maxConnections || all[len(all)-1].State != Open {
@@ -22,7 +25,7 @@ func TestLogKeepsOpenConnections(t *testing.T) {
 		t.Errorf("latest = %+v", got)
 	}
 	for range 2 * maxConnections {
-		l.add("TCP", netip.MustParseAddrPort("192.0.2.3:443"), "").opened()
+		l.add("TCP", netip.MustParseAddrPort("192.0.2.3:443")).opened(func() {})
 	}
 	if got := len(l.latest(10 * maxConnections)); got > maxConnections {
 		t.Errorf("%d open entries", got)
@@ -68,7 +71,7 @@ func TestConnectionsShowOwnerNameAndResult(t *testing.T) {
 			}
 			return 10001
 		},
-		Route: func(netip.Addr) string { return "direct" },
+		Decide: func(int, netip.Addr) (Dialer, string) { return far, "direct" },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,5 +114,52 @@ func TestConnectionsShowOwnerNameAndResult(t *testing.T) {
 	if len(got) != 3 || got[0].State != Failed || got[0].Err != "connection refused" ||
 		got[1].Sent == 0 || got[1].Route != "direct" || got[2].Protocol != "DNS" || got[2].Domain != "example.com" {
 		t.Errorf("connections = %+v", got)
+	}
+}
+
+func TestRulesDecidePerAppAndApplyToOpenConnections(t *testing.T) {
+	p := newPhone(t)
+	var blocked atomic.Bool
+	far := internet{"tcp 192.0.2.1:80": echo, "udp 192.0.2.1:80": echo}
+	owner := map[string]int{"TCP": 10001, "UDP": 10002}
+	e, err := New(Config{
+		Device: p, MTU: testMTU, VirtualDNS: virtualDNS,
+		Owner: func(protocol string, _, _ netip.AddrPort) int {
+			time.Sleep(20 * time.Millisecond) // the decision has to wait for this
+			return owner[protocol]
+		},
+		Decide: func(owner int, _ netip.Addr) (Dialer, string) {
+			if owner == 10001 && blocked.Load() {
+				return internet{}, "blocked"
+			}
+			return far, "direct"
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	tcp, err := p.dial(t, "tcp", "192.0.2.1:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp, _ := p.dial(t, "udp", "192.0.2.1:80")
+	roundTrip(t, tcp, "a")
+	roundTrip(t, udp, "a")
+
+	e.Reconsider()
+	roundTrip(t, tcp, "nothing changed")
+	blocked.Store(true)
+	e.Reconsider()
+	tcp.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := tcp.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("connection of the blocked app is still open: %v", err)
+	}
+	roundTrip(t, udp, "other app")
+	if _, err := p.dial(t, "tcp", "192.0.2.1:80"); err == nil {
+		t.Error("blocked app connected")
+	}
+	if got := e.Connections(1)[0]; got.Route != "blocked" || got.State != Failed {
+		t.Errorf("%+v", got)
 	}
 }

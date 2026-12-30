@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -21,7 +22,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.6.0"
+const version = "0.9.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -60,6 +61,10 @@ type TunnelInfo struct {
 	Routes string
 	// HasDNS means DNS queries go to the servers in the configuration.
 	HasDNS bool
+	// TableOff means that only routes and app rules use the tunnel.
+	TableOff bool
+
+	cfg *wireguard.Config
 }
 
 // ParseTunnel checks a WireGuard configuration.
@@ -80,6 +85,8 @@ func ParseTunnel(config string) (*TunnelInfo, error) {
 		Full:     cfg.Full(),
 		Routes:   strings.Join(routes, ", "),
 		HasDNS:   len(cfg.DNS) > 0,
+		TableOff: cfg.TableOff,
+		cfg:      cfg,
 	}, nil
 }
 
@@ -100,9 +107,10 @@ type TunnelStatus struct {
 // Engine is a running network core.
 type Engine struct {
 	engine  *engine.Engine
-	tunnel  *wireguard.Tunnel // nil if everything goes direct
-	dialer  engine.Dialer
+	paths   paths
+	tunnels map[string]*wireguard.Tunnel
 	started time.Time
+	rules   atomic.Pointer[Rules]
 
 	dnsMu      sync.Mutex
 	customDNS  []netip.Addr // chosen by the user, comes first
@@ -111,49 +119,56 @@ type Engine struct {
 }
 
 // Start forwards the traffic of the VPN device with the given file descriptor.
-// With a WireGuard configuration it goes through that tunnel, with an empty one
-// it goes direct. owners may be nil. The core owns the descriptor from here on, even if Start fails.
-func Start(fd int32, config string, owners OwnerLookup) (*Engine, error) {
+// rules and owners may be nil. The core owns the descriptor from here on, even
+// if Start fails.
+func Start(fd int32, setup *Setup, rules *Rules, owners OwnerLookup) (*Engine, error) {
 	// Only a non-blocking file can be closed while a read is waiting on it.
 	if err := syscall.SetNonblock(int(fd), true); err != nil {
 		syscall.Close(int(fd))
 		return nil, fmt.Errorf("prepare VPN device: %w", err)
 	}
-	return start(os.NewFile(uintptr(fd), "tun"), config, owners)
+	return start(os.NewFile(uintptr(fd), "tun"), setup, rules, owners)
 }
 
-func start(vpn io.ReadWriteCloser, config string, owners OwnerLookup) (*Engine, error) {
-	e := &Engine{started: time.Now(), dialer: outbound.Direct{}}
-	if config != "" {
-		cfg, err := wireguard.ParseConfig(config)
+func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLookup) (*Engine, error) {
+	e := &Engine{started: time.Now(), paths: setup.paths(), tunnels: map[string]*wireguard.Tunnel{}}
+	e.rules.Store(rules.copy())
+	if cfg := e.paths.configs[e.paths.selected]; cfg != nil {
+		e.tunnelDNS = cfg.DNS
+	} else if e.paths.selected != "" {
+		vpn.Close()
+		return nil, errors.New("the selected tunnel is missing")
+	}
+	for name, cfg := range e.paths.configs {
+		tunnel, err := wireguard.Start(cfg)
 		if err != nil {
 			vpn.Close()
-			return nil, err
+			e.closeTunnels()
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if e.tunnel, err = wireguard.Start(cfg, outbound.Direct{}); err != nil {
-			vpn.Close()
-			return nil, err
-		}
-		e.dialer = e.tunnel
-		e.tunnelDNS = cfg.DNS
+		e.tunnels[name] = tunnel
 	}
 	var err error
 	e.engine, err = engine.New(engine.Config{
 		Device:     vpn,
 		MTU:        MTU,
-		Dialer:     e.dialer,
 		VirtualDNS: netip.MustParseAddr(DNSAddress),
 		Owner:      ownerFunc(owners),
-		Route:      e.routeName,
+		Decide:     e.decide,
 	})
 	if err != nil {
-		if e.tunnel != nil {
-			e.tunnel.Close()
-		}
+		e.closeTunnels()
 		return nil, err
 	}
+	e.SetRules(rules)
 	e.applyDNS()
 	return e, nil
+}
+
+func (e *Engine) closeTunnels() {
+	for _, tunnel := range e.tunnels {
+		tunnel.Close()
+	}
 }
 
 // SetNetworkDNS sets the DNS servers of the current network, separated by
@@ -190,14 +205,14 @@ func (e *Engine) applyDNS() {
 }
 
 // chooseDNS picks the servers and the way to them. Queries to servers chosen by
-// the user take the same way as all other traffic. The servers of the network
-// are often only reachable directly.
+// the user follow the routes. The servers of the network are often only
+// reachable directly.
 func (e *Engine) chooseDNS() engine.Resolver {
 	switch {
 	case len(e.customDNS) > 0:
-		return engine.Resolver{Servers: e.customDNS, Dialer: e.dialer}
+		return engine.Resolver{Servers: e.customDNS, Dialer: dnsDialer{e}}
 	case len(e.tunnelDNS) > 0:
-		return engine.Resolver{Servers: e.tunnelDNS, Dialer: e.dialer}
+		return engine.Resolver{Servers: e.tunnelDNS, Dialer: dnsDialer{e}}
 	}
 	return engine.Resolver{Servers: e.networkDNS, Dialer: outbound.Direct{}}
 }
@@ -254,8 +269,8 @@ func joinAddrs(addrs []netip.Addr) string {
 
 // NetworkChanged must be called when the phone switches networks.
 func (e *Engine) NetworkChanged() {
-	if e.tunnel != nil {
-		e.tunnel.NetworkChanged()
+	for _, tunnel := range e.tunnels {
+		tunnel.NetworkChanged()
 	}
 }
 
@@ -280,25 +295,25 @@ func (e *Engine) Stats() *Stats {
 	return &Stats{Active: s.Active, Total: s.Total, Sent: s.Sent, Received: s.Received}
 }
 
-// TunnelStatus returns nil if there is no tunnel.
-func (e *Engine) TunnelStatus() *TunnelStatus {
-	if e.tunnel == nil {
+// TunnelStatus returns nil if there is no such tunnel.
+func (e *Engine) TunnelStatus(name string) *TunnelStatus {
+	tunnel := e.tunnels[name]
+	if tunnel == nil {
 		return nil
 	}
-	s := e.tunnel.Status()
+	s := tunnel.Status()
 	status := &TunnelStatus{Sent: s.Sent, Received: s.Received, Waiting: s.Waiting, NotFound: s.NotFound}
 	if !s.LastHandshake.IsZero() {
 		status.LastHandshake = s.LastHandshake.Unix()
 	}
 	payload := e.engine.Stats()
-	status.NoData = !s.Waiting && time.Since(e.started) > noDataAfter && payload.Sent > 0 && payload.Received == 0
+	// The counters cover all ways, so this only works for the selected tunnel.
+	status.NoData = name == e.paths.selected && !s.Waiting && time.Since(e.started) > noDataAfter && payload.Sent > 0 && payload.Received == 0
 	return status
 }
 
 // Stop ends all connections and closes the VPN device.
 func (e *Engine) Stop() {
 	e.engine.Close()
-	if e.tunnel != nil {
-		e.tunnel.Close()
-	}
+	e.closeTunnels()
 }

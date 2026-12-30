@@ -33,8 +33,14 @@ import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.nixiesterling.drahtzieher.R
+import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.data.RuleStore
 import io.github.nixiesterling.drahtzieher.data.Tunnel
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
+import io.github.nixiesterling.drahtzieher.data.nameFromEndpoint
+import io.github.nixiesterling.drahtzieher.data.nameFromFile
+import io.github.nixiesterling.drahtzieher.data.tunnelName
+import io.github.nixiesterling.drahtzieher.vpn.VpnState
 
 private const val MAX_CONFIG_SIZE = 64 * 1024
 
@@ -47,6 +53,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
     var selected by remember { mutableStateOf(store.selected) }
     var error by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf<Draft?>(null) }
 
     fun select(name: String?) {
         if (name == selected) return
@@ -55,23 +62,53 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
         onSelectionChanged()
     }
 
-    fun import(name: String, config: String?) {
+    /** Opens the editor, so the user can choose a name before anything is stored. */
+    fun import(fileName: String?, config: String?) {
         error = try {
-            store.add(name, requireNotNull(config) { resources.getString(R.string.file_unreadable) })
+            requireNotNull(config) { resources.getString(R.string.file_unreadable) }
+            val info = Mobile.parseTunnel(config)
+            val name = if (fileName != null) nameFromFile(fileName) else nameFromEndpoint(info.endpoint)
+            draft = Draft(original = null, store.unusedName(name), config)
             null
         } catch (e: Exception) {
             resources.getString(R.string.import_failed, e.message)
         }
+    }
+
+    fun edit(name: String) {
+        error = runCatching { draft = Draft(name, name, store.config(name)) }
+            .exceptionOrNull()?.let { resources.getString(R.string.tunnel_unreadable) }
+    }
+
+    /** Returns what is wrong, or null if everything is stored. */
+    fun save(original: String?, input: String, config: String, keepCopy: Boolean): String? {
+        val name = tunnelName(input)
+        if (name != original && store.exists(name)) return resources.getString(R.string.name_taken, name)
+        try {
+            Mobile.parseTunnel(config) // before the copy, or each attempt would leave one
+            if (original != null && keepCopy) {
+                val copy = tunnelName(resources.getString(R.string.copy_name, original.take(20)))
+                store.save(store.unusedName(copy), store.config(original))
+            }
+            store.save(name, config, original)
+        } catch (e: Exception) {
+            return resources.getString(R.string.tunnel_save_failed, e.message)
+        }
         tunnels = store.list()
+        draft = null
+        if (original != null) {
+            if (original == selected) selected = name
+            VpnState.tunnelChanged(context, name)
+        }
+        return null
     }
 
     val filePicker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) import(context.fileName(uri), context.readConfig(uri))
+        if (uri != null) import(context.fileName(uri), context.readText(uri, MAX_CONFIG_SIZE))
     }
-    val scannedName = stringResource(R.string.scanned_name)
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         // Without contents, the user went back.
-        result.contents?.let { import(scannedName, it) }
+        result.contents?.let { import(null, it) }
     }
     val scanPrompt = stringResource(R.string.scan_prompt)
 
@@ -90,7 +127,8 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
                     selected = selected == tunnel.name,
                     onSelect = { select(tunnel.name) },
                     enabled = tunnel.info != null,
-                    onDelete = { deleting = tunnel.name },
+                    action = stringResource(if (tunnel.info != null) R.string.edit else R.string.delete),
+                    onAction = { if (tunnel.info != null) edit(tunnel.name) else deleting = tunnel.name },
                 )
             }
         }
@@ -113,17 +151,31 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 
+    draft?.let { current ->
+        TunnelEditor(
+            draft = current,
+            onSave = { name, config, keepCopy -> save(current.original, name, config, keepCopy) },
+            onDelete = { deleting = current.original },
+            onClose = { draft = null },
+        )
+    }
+
     deleting?.let { name ->
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.delete_question, name)) },
-            text = { Text(stringResource(R.string.delete_detail)) },
+            text = {
+                val used = remember(name) { name in RuleStore(context).tunnels() }
+                Text(stringResource(R.string.delete_detail) + if (used) "\n\n" + stringResource(R.string.delete_used) else "")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     select(if (selected == name) null else selected)
                     store.delete(name)
+                    VpnState.tunnelChanged(context, name)
                     tunnels = store.list()
                     deleting = null
+                    draft = null
                 }) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
@@ -136,6 +188,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
 @Composable
 private fun detail(tunnel: Tunnel): String {
     val info = tunnel.info ?: return stringResource(R.string.tunnel_unreadable)
+    if (info.tableOff) return stringResource(R.string.tunnel_table_off, info.endpoint)
     val scope = if (info.full) {
         stringResource(R.string.tunnel_full, info.endpoint)
     } else {
@@ -151,7 +204,8 @@ internal fun Choice(
     selected: Boolean,
     onSelect: () -> Unit,
     enabled: Boolean = true,
-    onDelete: (() -> Unit)? = null,
+    action: String? = null,
+    onAction: () -> Unit = {},
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -168,8 +222,8 @@ internal fun Choice(
                 Text(detail, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (onDelete != null) {
-            TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+        if (action != null) {
+            TextButton(onClick = onAction) { Text(action) }
         }
     }
 }
@@ -179,16 +233,16 @@ private fun Context.fileName(uri: Uri): String =
         ?.use { if (it.moveToFirst()) it.getString(0) else null }
         .orEmpty()
 
-/** Returns null if the file cannot be read or is far too large to be a configuration. */
-private fun Context.readConfig(uri: Uri): String? = runCatching {
+/** Returns null if the file cannot be read or has more than [maxSize] bytes. */
+internal fun Context.readText(uri: Uri, maxSize: Int): String? = runCatching {
     contentResolver.openInputStream(uri)?.use { input ->
-        val buffer = ByteArray(MAX_CONFIG_SIZE + 1)
+        val buffer = ByteArray(maxSize + 1)
         var size = 0
         while (size < buffer.size) {
             val count = input.read(buffer, size, buffer.size - size)
             if (count < 0) break
             size += count
         }
-        if (size > MAX_CONFIG_SIZE) null else String(buffer, 0, size)
+        if (size > maxSize) null else String(buffer, 0, size)
     }
 }.getOrNull()

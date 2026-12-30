@@ -3,8 +3,10 @@ package io.github.nixiesterling.drahtzieher.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import androidx.core.content.edit
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.core.mobile.Setup
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelInfo
 import java.io.File
 import java.security.KeyStore
@@ -23,7 +25,9 @@ data class Tunnel(val name: String, val info: TunnelInfo?)
  * lives in the Android Keystore and cannot be read by any app, not even this one.
  */
 class TunnelStore(context: Context) {
+    private val rules = RuleStore(context)
     private val directory = File(context.noBackupFilesDir, "tunnels").apply { mkdirs() }
+    private val unfinished = File(context.noBackupFilesDir, "tunnel.tmp")
     private val preferences = context.getSharedPreferences("tunnels", Context.MODE_PRIVATE)
 
     /** The tunnel to use, or null for direct connections. */
@@ -31,23 +35,38 @@ class TunnelStore(context: Context) {
         get() = preferences.getString(SELECTED, null)
         set(name) = preferences.edit { putString(SELECTED, name) }
 
-    fun list(): List<Tunnel> = directory.list().orEmpty().sorted().map { name ->
+    fun names(): List<String> = directory.list().orEmpty().sorted()
+
+    fun list(): List<Tunnel> = names().map { name ->
         Tunnel(name, runCatching { Mobile.parseTunnel(config(name)) }.getOrNull())
     }
 
-    /** Checks and stores a configuration. Returns the name it was stored under. */
-    fun add(suggestedName: String, config: String): String {
+    fun exists(name: String) = File(directory, name).exists()
+
+    /** Returns [name], with a number added if there already is such a tunnel. */
+    fun unusedName(name: String): String =
+        generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { !exists(it) }
+
+    /**
+     * Checks and stores a configuration. It takes the place of the tunnel
+     * [original], which may have had another name.
+     */
+    fun save(name: String, config: String, original: String? = null) {
         Mobile.parseTunnel(config)
-        val base = tunnelName(suggestedName)
-        val name = generateSequence(1) { it + 1 }
-            .map { if (it == 1) base else "$base-$it" }
-            .first { !File(directory, it).exists() }
+        require(name == tunnelName(name)) { "unsafe name" }
+        require(name == original || !exists(name)) { "the name is taken" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         // The name is part of the check, so files cannot be swapped unnoticed.
         cipher.updateAAD(name.toByteArray())
-        File(directory, name).writeBytes(cipher.iv + cipher.doFinal(config.toByteArray()))
-        return name
+        // First into another file, so an interruption cannot destroy the old one.
+        unfinished.writeBytes(cipher.iv + cipher.doFinal(config.toByteArray()))
+        check(unfinished.renameTo(File(directory, name))) { "the phone could not store the file" }
+        if (original != null && original != name) {
+            if (selected == original) selected = name
+            rules.renameTunnel(original, name)
+            File(directory, original).delete()
+        }
     }
 
     fun config(name: String): String {
@@ -56,6 +75,14 @@ class TunnelStore(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, IV_SIZE))
         cipher.updateAAD(name.toByteArray())
         return String(cipher.doFinal(data, IV_SIZE, data.size - IV_SIZE))
+    }
+
+    /** Prepares the tunnels [names] for the core. Leaves out those it cannot read. */
+    fun setup(names: Collection<String>): Setup = Mobile.newSetup().also { setup ->
+        for (name in names) {
+            runCatching { setup.addTunnel(name, config(name)) }.onFailure { Log.w("TunnelStore", "Skipped a tunnel", it) }
+        }
+        setup.select(selected.orEmpty())
     }
 
     fun delete(name: String) {
@@ -88,10 +115,20 @@ class TunnelStore(context: Context) {
     }
 }
 
-/** Turns a file name such as "home.conf" into a safe name for a tunnel. */
-internal fun tunnelName(fileName: String): String = fileName
-    .removeSuffix(".conf")
-    .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
-    .trim('-')
-    .take(30)
+/** Turns user input into a safe name. Safe names stay the same. */
+internal fun tunnelName(input: String): String = input
+    .replace(Regex("[/\\\\\\p{C}]+"), "-")
+    .trim(' ', '.', '-')
+    .take(MAX_NAME_LENGTH)
+    .dropLastWhile { it.isHighSurrogate() } // half of an emoji
+    .trim(' ', '.', '-')
     .ifEmpty { "tunnel" }
+
+/** Suggests "home" for the file "home.conf". */
+internal fun nameFromFile(fileName: String): String = tunnelName(fileName.removeSuffix(".conf"))
+
+/** Suggests the host of the first server, such as "vpn.example.com". */
+internal fun nameFromEndpoint(endpoint: String): String =
+    tunnelName(endpoint.substringBefore(',').substringBeforeLast(':').trim('[', ']'))
+
+private const val MAX_NAME_LENGTH = 30

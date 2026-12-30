@@ -30,11 +30,6 @@ const (
 	staleHandshake = 3 * time.Minute
 )
 
-// Dialer opens connections outside of the tunnel.
-type Dialer interface {
-	DialContext(ctx context.Context, network, address string) (net.Conn, error)
-}
-
 // Status describes the contact with the servers.
 type Status struct {
 	// LastHandshake is zero if there has not been any contact yet.
@@ -48,10 +43,9 @@ type Status struct {
 
 // Tunnel is a running WireGuard tunnel.
 type Tunnel struct {
-	cfg    *Config
-	direct Dialer
-	net    *netDevice
-	dev    *device.Device
+	cfg *Config
+	net *netDevice
+	dev *device.Device
 
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -61,9 +55,8 @@ type Tunnel struct {
 }
 
 // Start sets up the tunnel. It does not wait for the servers: until they
-// answer, connections through the tunnel fail. Destinations outside of
-// AllowedIPs are dialed with direct.
-func Start(cfg *Config, direct Dialer) (*Tunnel, error) {
+// answer, connections through the tunnel fail.
+func Start(cfg *Config) (*Tunnel, error) {
 	netDev, err := newNetDevice(cfg.Addresses, cfg.MTU)
 	if err != nil {
 		return nil, err
@@ -73,11 +66,10 @@ func Start(cfg *Config, direct Dialer) (*Tunnel, error) {
 		Errorf:   func(format string, args ...any) { log.Printf("wireguard: "+format, args...) },
 	}
 	t := &Tunnel{
-		cfg:    cfg,
-		direct: direct,
-		net:    netDev,
-		dev:    device.NewDevice(netDev, conn.NewDefaultBind(), logger),
-		wake:   make(chan struct{}, 1),
+		cfg:  cfg,
+		net:  netDev,
+		dev:  device.NewDevice(netDev, conn.NewDefaultBind(), logger),
+		wake: make(chan struct{}, 1),
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	if err := t.dev.IpcSet(cfg.deviceSettings()); err != nil {
@@ -110,18 +102,15 @@ func (c *Config) deviceSettings() string {
 	return b.String()
 }
 
-// DialContext connects to address through the tunnel, or directly if the
-// tunnel is not responsible for it.
+// DialContext connects to address through the tunnel. It refuses addresses that
+// WireGuard would not send to any server.
 func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	dst, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return nil, err
 	}
-	switch t.cfg.Route(dst.Addr()) {
-	case RouteDirect:
-		return t.direct.DialContext(ctx, network, address)
-	case RouteBlock:
-		return nil, errBlocked
+	if !t.cfg.Accepts(dst.Addr()) {
+		return nil, errNotAccepted
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
@@ -292,9 +281,4 @@ func parseStatus(settings string) map[Key]Status {
 		peers[current] = s
 	}
 	return peers
-}
-
-// Route returns the way DialContext takes to addr.
-func (t *Tunnel) Route(addr netip.Addr) Route {
-	return t.cfg.Route(addr)
 }

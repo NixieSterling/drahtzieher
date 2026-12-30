@@ -4,7 +4,6 @@ import (
 	"net/netip"
 
 	"github.com/NixieSterling/drahtzieher/core/engine"
-	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
 // Protocol numbers as Android expects them.
@@ -32,26 +31,6 @@ func ownerFunc(owners OwnerLookup) func(string, netip.AddrPort, netip.AddrPort) 
 	}
 }
 
-// Values of Connection.Route.
-const (
-	RouteDirect  = "direct"
-	RouteTunnel  = "tunnel"
-	RouteBlocked = "blocked"
-)
-
-func (e *Engine) routeName(addr netip.Addr) string {
-	if e.tunnel == nil {
-		return RouteDirect
-	}
-	switch e.tunnel.Route(addr) {
-	case wireguard.RouteTunnel:
-		return RouteTunnel
-	case wireguard.RouteBlock:
-		return RouteBlocked
-	}
-	return RouteDirect
-}
-
 // Values of Connection.State.
 const (
 	StateConnecting = int(engine.Connecting)
@@ -69,6 +48,7 @@ type Connection struct {
 	IP       string
 	Port     int32
 	Route    string // empty for DNS
+	Tunnel   string // the name of the tunnel, if it uses one
 	State    int
 	// Error is the reason if the connection failed.
 	Error string
@@ -102,6 +82,9 @@ func (c *Connections) Get(i int) *Connection {
 		IP: item.Remote.Addr().String(), Port: int32(item.Remote.Port()), Route: item.Route,
 		State: int(item.State), Error: item.Err, Started: item.Started.UnixMilli(),
 		Sent: item.Sent, Received: item.Received,
+	}
+	if name, ok := tunnelName(item.Route); ok {
+		connection.Route, connection.Tunnel = RouteTunnel, name
 	}
 	if !item.Ended.IsZero() {
 		connection.Ended = item.Ended.UnixMilli()

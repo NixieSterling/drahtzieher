@@ -95,3 +95,17 @@ func TestDNSNames(t *testing.T) {
 		t.Errorf("addresses = %v", got)
 	}
 }
+
+func TestEmptyAnswer(t *testing.T) {
+	query := dnsMessage(t, "example.com.") // type A
+	if emptyAnswer(query, false, true) != nil || emptyAnswer(query, false, false) != nil || emptyAnswer([]byte("x"), true, true) != nil {
+		t.Error("answered a query that should be passed on")
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(emptyAnswer(query, true, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Response || m.RCode != dnsmessage.RCodeSuccess || len(m.Answers) != 0 || len(m.Questions) != 1 {
+		t.Errorf("answer = %+v", m)
+	}
+}

@@ -17,11 +17,12 @@ Inside the core:
 | `engine` | Accepts packets, turns them into connections and forwards them |
 | `outbound` | Direct connections to the network |
 | `wireguard` | Reads configurations and sends connections through a tunnel |
+| `routing` | Reads networks and finds the most specific route |
 | `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
-**Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
-connections. There are no rules yet.
+**Available today:** the user picks one tunnel or "Direct" for everything, and can choose
+another way for networks and apps. Several tunnels can run at the same time.
 
 ## From packets to connections
 
@@ -52,8 +53,9 @@ one, the engine opens a real connection to the destination and copies the data a
 WireGuard encrypts packets, but the engine works with connections. So the tunnel has a
 second gVisor network stack that turns connections back into packets.
 
-- **AllowedIPs decide:** Matching destinations go through the tunnel, the rest goes
-  direct, as with WireGuard on other systems.
+- **AllowedIPs decide:** For the selected tunnel, matching destinations go through it and the
+  rest goes direct, as with WireGuard on other systems. With `Table = off`, only routes and
+  app rules use the tunnel. Either way, a tunnel never accepts anything outside AllowedIPs.
 - **No silent leaks:** If the server does not answer, its traffic is blocked. If a tunnel
   takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
 - **DNS:** Queries go to the servers in the configuration, unless the user chose others in
@@ -62,7 +64,31 @@ second gVisor network stack that turns connections back into packets.
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
   Keystore. Error messages never contain values from a configuration.
+- **Editing:** `TunnelEditor` checks a configuration before it replaces the old one. Saving
+  the tunnel in use restarts the core with it. The editor blocks screenshots and never lets
+  Android store unsaved text, because it contains the private key.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
+
+## Rules
+
+`core/mobile/paths.go` decides for every new connection. The first match wins:
+
+1. Blocked protocol (IPv4 or IPv6)
+2. The routing table: the most specific network that contains the destination
+3. The rule for the app: a tunnel, direct or block
+4. The choice for all other apps, by default the selected tunnel or direct
+
+- **Changes apply immediately:** Open connections that would now take another way are ended.
+- **Routes win against apps:** A route even lets a blocked app through. That is why a route
+  cannot cover all addresses.
+- **Tunnels start when needed:** The selected one, and all that enabled routes or app rules
+  use.
+- **No fallback:** If a rule names a tunnel that is missing, does not answer or does not
+  accept the address, the connection is blocked. It never goes direct instead.
+- **Unknown apps:** If Android cannot tell who owns a connection, step 4 applies.
+- **DNS:** Rules do not cover name lookups, so even blocked apps can look up names. If IPv4
+  or IPv6 is blocked, DNS answers contain no such addresses. The app's own connections to
+  DNS and WireGuard servers are not affected.
 
 ## Live view
 

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
@@ -43,6 +46,7 @@ import io.github.nixiesterling.drahtzieher.core.mobile.DNSStatus
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Stats
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelStatus
+import io.github.nixiesterling.drahtzieher.data.RuleStore
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import io.github.nixiesterling.drahtzieher.vpn.TrafficService
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
@@ -97,13 +101,49 @@ fun HomeScreen(modifier: Modifier = Modifier) {
             }
         }
         TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
-            // Restarts the core with the new choice, but only if it is running.
-            if (on != null) context.startForegroundService(TrafficService.startIntent(context))
+            VpnState.restart(context)
         })
+        ProtocolSwitches()
         Text(
             stringResource(R.string.core_version, Mobile.version()),
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+/** Blocks IPv4 or IPv6 for all apps. */
+@Composable
+private fun ProtocolSwitches() {
+    val context = LocalContext.current
+    val store = remember { RuleStore(context) }
+    var blockIPv4 by remember { mutableStateOf(store.blockIPv4) }
+    var blockIPv6 by remember { mutableStateOf(store.blockIPv6) }
+    Column {
+        ProtocolSwitch(stringResource(R.string.block_ipv4), stringResource(R.string.block_ipv4_detail), blockIPv4) {
+            store.blockIPv4 = it
+            blockIPv4 = it
+            VpnState.applyRules(context)
+        }
+        ProtocolSwitch(stringResource(R.string.block_ipv6), stringResource(R.string.block_ipv6_detail), blockIPv6) {
+            store.blockIPv6 = it
+            blockIPv6 = it
+            VpnState.applyRules(context)
+        }
+    }
+}
+
+@Composable
+private fun ProtocolSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -131,11 +171,21 @@ private fun Problem(dns: DNSStatus) {
 }
 
 /** What the core reports once per second. */
-private class Readings(val stats: Stats, val tunnel: TunnelStatus?, val dns: DNSStatus)
+private class Readings(
+    val stats: Stats,
+    val tunnel: TunnelStatus?,
+    val others: Map<String, TunnelStatus>,
+    val dns: DNSStatus,
+)
 
 @Composable
 private fun readings(state: VpnState.On): Readings {
-    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus(), state.engine.dnsStatus())
+    fun read() = Readings(
+        stats = state.engine.stats(),
+        tunnel = state.tunnel?.let(state.engine::tunnelStatus),
+        others = state.others.mapNotNull { name -> state.engine.tunnelStatus(name)?.let { name to it } }.toMap(),
+        dns = state.engine.dnsStatus(),
+    )
     val readings by key(state) {
         produceState(read()) {
             while (true) {
@@ -172,6 +222,18 @@ private fun Counters(readings: Readings) {
                 DateUtils.getRelativeTimeSpanString(
                     lastHandshake * 1000, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS,
                 ).toString(),
+            )
+        }
+        for ((name, status) in readings.others) {
+            Counter(
+                stringResource(R.string.other_tunnel, name),
+                stringResource(
+                    when {
+                        status.notFound -> R.string.tunnel_not_found
+                        status.waiting -> R.string.tunnel_waiting
+                        else -> R.string.tunnel_connected
+                    },
+                ),
             )
         }
         Counter(

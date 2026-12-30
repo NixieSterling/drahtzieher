@@ -22,6 +22,8 @@ type Config struct {
 	DNS        []netip.Addr
 	MTU        int
 	Peers      []Peer
+	// TableOff means that only explicit rules send traffic into the tunnel.
+	TableOff bool
 }
 
 // Peer is a server the tunnel connects to.
@@ -44,7 +46,7 @@ func (k Key) hex() string { return hex.EncodeToString(k[:]) }
 
 // Settings that only make sense for wg-quick on a computer.
 var ignoredKeys = map[string]bool{
-	"listenport": true, "fwmark": true, "table": true, "saveconfig": true,
+	"listenport": true, "fwmark": true, "saveconfig": true,
 	"preup": true, "postup": true, "predown": true, "postdown": true,
 	"includedapplications": true, "excludedapplications": true,
 }
@@ -105,6 +107,8 @@ func (c *Config) set(name, value string) (err error) {
 		c.PrivateKey, err = parseKey(value)
 	case "address":
 		err = appendPrefixes(&c.Addresses, value)
+	case "table":
+		c.TableOff = strings.EqualFold(value, "off")
 	case "mtu":
 		c.MTU, err = parseNumber(value, 1280, 1500)
 	case "dns":

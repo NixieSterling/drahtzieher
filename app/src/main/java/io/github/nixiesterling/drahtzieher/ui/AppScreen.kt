@@ -21,6 +21,7 @@ import io.github.nixiesterling.drahtzieher.R
 
 private enum class Tab(@param:StringRes val title: Int, @param:DrawableRes val icon: Int) {
     VPN(R.string.tab_vpn, R.drawable.ic_vpn),
+    ROUTING(R.string.tab_routing, R.drawable.ic_routing),
     LIVE(R.string.tab_live, R.drawable.ic_live),
     DNS(R.string.tab_dns, R.drawable.ic_dns),
     CAPTURE(R.string.tab_capture, R.drawable.ic_capture),
@@ -46,6 +47,7 @@ fun AppScreen() {
         val modifier = Modifier.fillMaxSize().padding(insets)
         when (tab) {
             Tab.VPN -> HomeScreen(modifier)
+            Tab.ROUTING -> RoutingScreen(modifier)
             Tab.LIVE -> LiveScreen(modifier)
             Tab.DNS -> DnsScreen(modifier)
             Tab.CAPTURE -> CaptureScreen(modifier)
