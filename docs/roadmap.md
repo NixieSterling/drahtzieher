@@ -1,7 +1,5 @@
 # Roadmap
 
-Each step is its own pull request.
-
 - [x] 1. App skeleton with Go core, automated APK build
 - [x] 2. Traffic flows through the app, everything "direct"
 - [x] 3. One WireGuard tunnel
