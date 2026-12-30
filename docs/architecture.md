@@ -135,5 +135,5 @@ Recordings stay in the private storage of the app until the user shares or saves
 
 ## Why a custom core?
 
-WireGuard on its own only routes by destination IP. For rules by app, domain or
+WireGuard on its own only routes by destination IP. For rules by app or
 Wi-Fi, the core has to accept each connection individually and forward it itself.

@@ -9,6 +9,8 @@ The name is German for "wire puller": someone who pulls the strings behind the s
 nowhere, with rules by app and network. Profiles can change with the Wi-Fi. A live view shows all connections, and packets can be
 recorded for Wireshark.
 
+See the [user guide](docs/guide.md) for how to use it.
+
 ## Technology
 
 - **Kotlin** for the user interface and Android integration
