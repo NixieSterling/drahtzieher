@@ -97,6 +97,20 @@ second gVisor network stack that turns connections back into packets.
   or IPv6 is blocked, DNS answers contain no such addresses. The app's own connections to
   DNS and WireGuard servers are not affected.
 
+## Profiles
+
+A profile is a set of settings: selected tunnel, routes, app rules, blocked protocols and
+DNS servers. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
+
+- **Automatic:** `PlaceWatcher` follows the current network. Known Wi-Fis, other Wi-Fis and
+  mobile data can each have a profile. Changing it replaces the core without a gap.
+- **Location permission:** Android only reveals the name of the Wi-Fi with this permission,
+  "all the time", because the service also runs without the app on the screen. If the name
+  is hidden, the Wi-Fi counts as "other".
+- **Limits:** The name of a Wi-Fi proves nothing, because anyone can use the same one. When
+  the network changes, a few packets may still follow the old profile.
+- **Deleted tunnels:** Profiles that had selected the tunnel are blocked, not direct.
+
 ## Live view
 
 The engine keeps a log of the last 1000 connections. It exists only in memory and is gone

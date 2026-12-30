@@ -23,7 +23,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.11.0"
+const version = "0.12.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -147,9 +147,6 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 		if len(cfg.Domains) == 0 || cfg.Full() {
 			e.tunnelDNS = cfg.DNS
 		}
-	} else if e.paths.selected != "" {
-		vpn.Close()
-		return nil, errors.New("the selected tunnel is missing")
 	}
 	for name := range e.paths.configs {
 		if e.paths.problem(name) != "" {
@@ -261,6 +258,9 @@ func (e *Engine) chooseDNS() engine.Resolver {
 		r.Servers, r.Dialer = e.customDNS, dnsDialer{e, ""}
 	case len(e.tunnelDNS) > 0:
 		r.Servers, r.Dialer = e.tunnelDNS, dnsDialer{e, ""}
+	case e.paths.selectedMissing():
+		// Its DNS servers are unknown, and no query may leave past it.
+		r.Dialer = blocked("the selected tunnel does not exist")
 	}
 	for _, name := range e.paths.names() {
 		cfg := e.paths.configs[name]

@@ -24,16 +24,29 @@ data class Tunnel(val name: String, val info: TunnelInfo?)
  * The configurations contain private keys. They are encrypted with a key that
  * lives in the Android Keystore and cannot be read by any app, not even this one.
  */
-class TunnelStore(context: Context) {
-    private val rules = RuleStore(context)
+class TunnelStore(context: Context, private val profile: Long = ProfileStore(context).active) {
+    private val context = context.applicationContext
     private val directory = File(context.noBackupFilesDir, "tunnels").apply { mkdirs() }
     private val unfinished = File(context.noBackupFilesDir, "tunnel.tmp")
     private val preferences = context.getSharedPreferences("tunnels", Context.MODE_PRIVATE)
 
-    /** The tunnel to use, or null for direct connections. */
+    /** The tunnel to use in the profile, or null for direct connections. */
     var selected: String?
-        get() = preferences.getString(SELECTED, null)
-        set(name) = preferences.edit { putString(SELECTED, name) }
+        get() = selectedIn(profile)
+        set(name) = select(profile, name)
+
+    private fun selectedIn(profile: Long): String? {
+        // The default profile keeps its choice where it was before there were profiles.
+        val store = if (profile == ProfileStore.DEFAULT_PROFILE) preferences else context.profilePreferences(SELECTION, profile)
+        return store.getString(SELECTED, null)
+    }
+
+    private fun select(profile: Long, name: String?) {
+        val store = if (profile == ProfileStore.DEFAULT_PROFILE) preferences else context.profilePreferences(SELECTION, profile)
+        store.edit { putString(SELECTED, name) }
+    }
+
+    private fun profiles() = ProfileStore(context).profiles.map { it.id }
 
     fun names(): List<String> = directory.list().orEmpty().sorted()
 
@@ -54,12 +67,13 @@ class TunnelStore(context: Context) {
     fun possibleOuters(name: String?): List<String> =
         names().filter { it != name && (name == null || !isCircle(name, it, name, ::outer)) }
 
-    /** Whether other tunnels connect through the tunnel [name]. */
-    fun carriesOthers(name: String) = names().any { outer(it) == name }
+    /** Whether rules, other profiles or other tunnels need the tunnel [name]. */
+    fun usedElsewhere(name: String) = names().any { outer(it) == name } ||
+        profiles().any { name in RuleStore(context, it).tunnels() || it != profile && selectedIn(it) == name }
 
     /** The selected tunnel, those that rules use, and all that carry them. */
     fun needed(): Set<String> {
-        val used = listOfNotNull(selected) + rules.tunnels().sorted()
+        val used = listOfNotNull(selected) + RuleStore(context, profile).tunnels().sorted()
         return used.flatMap { listOf(it) + carriers(it, ::outer) }.filter(::exists).toSet()
     }
 
@@ -82,8 +96,10 @@ class TunnelStore(context: Context) {
         preferences.edit(commit = true) { putString(OUTER + name, outer) }
         check(unfinished.renameTo(File(directory, name))) { "the phone could not store the file" }
         if (original != null && original != name) {
-            if (selected == original) selected = name
-            rules.renameTunnel(original, name)
+            for (id in profiles()) {
+                if (selectedIn(id) == original) select(id, name)
+                RuleStore(context, id).renameTunnel(original, name)
+            }
             preferences.edit(commit = true) {
                 for (inner in names()) if (outer(inner) == original) putString(OUTER + inner, name)
                 remove(OUTER + original)
@@ -109,6 +125,7 @@ class TunnelStore(context: Context) {
         setup.select(selected.orEmpty())
     }
 
+    /** Other profiles that use the tunnel keep doing so. They are blocked until the user changes them. */
     fun delete(name: String) {
         File(directory, name).delete()
         preferences.edit { remove(OUTER + name) }
@@ -133,6 +150,7 @@ class TunnelStore(context: Context) {
 
     private companion object {
         const val SELECTED = "selected"
+        const val SELECTION = "selection"
         const val OUTER = "outer:"
         const val KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "tunnels"

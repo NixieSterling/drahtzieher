@@ -8,16 +8,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.ConnectivityManager
+import android.location.LocationManager
 import android.net.IpPrefix
-import android.net.LinkProperties
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.nixiesterling.drahtzieher.MainActivity
@@ -25,6 +19,8 @@ import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.DnsSettings
+import io.github.nixiesterling.drahtzieher.data.Place
+import io.github.nixiesterling.drahtzieher.data.ProfileStore
 import io.github.nixiesterling.drahtzieher.data.RuleStore
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import java.net.InetAddress
@@ -32,17 +28,28 @@ import java.net.InetAddress
 /** Receives the traffic of all apps from Android and hands it to the Go core. */
 class TrafficService : VpnService() {
     private var engine: Engine? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var watcher: PlaceWatcher? = null
 
     // A newly installed app gets a new UID, so its old rule has to be matched again.
     private val installations = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = VpnState.applyRules(context)
     }
 
+    // The name of the Wi-Fi appears or disappears with it, but Android only tells
+    // the name to those who ask again.
+    private val locationSwitch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (ProfileStore(context).automatic) VpnState.restart(context)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
         ContextCompat.registerReceiver(this, installations, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            this, locationSwitch, IntentFilter(LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     // Android also starts the service itself, for "always-on VPN" or after the
@@ -52,15 +59,17 @@ class TrafficService : VpnService() {
             shutDown(VpnState.Off)
             return START_NOT_STICKY
         }
-        return try {
-            startForeground(NOTIFICATION_ID, notification())
-            start()
-            START_STICKY
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not start", e)
-            shutDown(VpnState.Failed(e.message ?: e.javaClass.simpleName))
-            START_NOT_STICKY
-        }
+        return if (tryToStart()) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun tryToStart(): Boolean = try {
+        startForeground(NOTIFICATION_ID, notification())
+        start()
+        true
+    } catch (e: Exception) {
+        Log.e(TAG, "Could not start", e)
+        shutDown(VpnState.Failed(e.message ?: e.javaClass.simpleName))
+        false
     }
 
     /** Starts the selected tunnel and all others that are needed. Replaces a running core without a gap. */
@@ -100,40 +109,34 @@ class TrafficService : VpnService() {
 
     /** Keeps the core informed about the current network and its DNS servers. */
     private fun followNetwork(engine: Engine) {
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            private var current: Network? = null
-
-            override fun onAvailable(network: Network) {
-                if (current != null && current != network) engine.networkChanged()
-                current = network
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+        watcher = PlaceWatcher(
+            this,
+            onPlace = ::enter,
+            onSwitch = engine::networkChanged,
+            onLinkProperties = { properties ->
                 val servers = properties.dnsServers
                     .filterNot { it.isLinkLocalAddress }
                     .mapNotNull { it.hostAddress }
                 runCatching { engine.setNetworkDNS(servers.joinToString(",")) }
                     .onFailure { Log.w(TAG, "Ignored DNS servers", it) }
-            }
-        }
-        // The default network can be our own VPN, even though this app bypasses it.
-        // So ask explicitly for the best network that is not a VPN.
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        val manager = getSystemService(ConnectivityManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            manager.registerBestMatchingNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
-        } else {
-            manager.requestNetwork(request, callback)
-        }
-        networkCallback = callback
+            },
+        )
+    }
+
+    /** Switches to the profile for the current network, if the user wants that. */
+    private fun enter(place: Place) {
+        VpnState.enter(place)
+        val store = ProfileStore(this)
+        if (!store.automatic) return
+        val profile = store.assignments.profileFor(place)
+        if (profile == store.active) return
+        store.active = profile
+        tryToStart()
     }
 
     private fun stopCore() {
-        networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
-        networkCallback = null
+        watcher?.stop()
+        watcher = null
         engine?.stop()
         engine = null
     }
@@ -151,6 +154,7 @@ class TrafficService : VpnService() {
 
     override fun onDestroy() {
         unregisterReceiver(installations)
+        unregisterReceiver(locationSwitch)
         if (engine != null) shutDown(VpnState.Off)
         super.onDestroy()
     }

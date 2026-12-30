@@ -276,3 +276,20 @@ func TestOuterTunnels(t *testing.T) {
 		e.Stop()
 	}
 }
+
+func TestMissingSelectedTunnelBlocks(t *testing.T) {
+	setup := twoTunnels(t, "")
+	setup.Select("Gone")
+	e, err := start(idleDevice{make(chan struct{})}, setup, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Stop()
+	if _, route := e.decide(0, netip.MustParseAddr("192.0.2.1")); route != RouteBlocked {
+		t.Errorf("route = %s", route)
+	}
+	e.SetNetworkDNS("192.0.2.53")
+	if way, ok := e.chooseDNS().Dialer.(blocked); !ok {
+		t.Errorf("DNS goes through %T", way)
+	}
+}

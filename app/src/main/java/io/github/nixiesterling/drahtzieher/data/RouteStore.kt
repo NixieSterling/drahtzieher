@@ -17,9 +17,9 @@ data class Route(
     val title get() = name.ifEmpty { networks.take(60) }
 }
 
-/** The routing table. For the same network, the first route counts. */
-class RouteStore(context: Context) {
-    private val preferences = context.getSharedPreferences("routes", Context.MODE_PRIVATE)
+/** The routing table of a [profile][ProfileStore]. For the same network, the first route counts. */
+class RouteStore(context: Context, profile: Long = ProfileStore(context).active) {
+    private val preferences = context.profilePreferences("routes", profile)
 
     var routes: List<Route>
         get() = decodeRoutes(preferences.getString(ROUTES, null).orEmpty())

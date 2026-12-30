@@ -213,7 +213,15 @@ func (p paths) problem(name string) string {
 	return ""
 }
 
+// selectedMissing reports whether the user wants a tunnel that is not there.
+func (p paths) selectedMissing() bool {
+	return p.selected != "" && p.configs[p.selected] == nil
+}
+
 func (p paths) byDefault(remote netip.Addr) path {
+	if p.selectedMissing() {
+		return blockedPath("the selected tunnel %s does not exist", p.selected)
+	}
 	cfg := p.configs[p.selected]
 	if cfg == nil {
 		return path{route: RouteDirect}

@@ -34,7 +34,6 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
-import io.github.nixiesterling.drahtzieher.data.RuleStore
 import io.github.nixiesterling.drahtzieher.data.Tunnel
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import io.github.nixiesterling.drahtzieher.data.nameFromEndpoint
@@ -50,7 +49,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     var tunnels by remember { mutableStateOf(store.list()) }
-    var selected by remember { mutableStateOf(store.selected) }
+    var selected by remember(store) { mutableStateOf(store.selected) }
     var error by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Draft?>(null) }
@@ -165,7 +164,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.delete_question, name)) },
             text = {
-                val used = remember(name) { name in RuleStore(context).tunnels() || store.carriesOthers(name) }
+                val used = remember(name) { store.usedElsewhere(name) }
                 Text(stringResource(R.string.delete_detail) + if (used) "\n\n" + stringResource(R.string.delete_used) else "")
             },
             confirmButton = {
@@ -227,7 +226,7 @@ internal fun Choice(
             RadioButton(selected = selected, onClick = null, enabled = enabled)
             Column {
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(detail, style = MaterialTheme.typography.bodySmall)
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (action != null) {

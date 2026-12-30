@@ -100,10 +100,12 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                 Text(stringResource(R.string.start))
             }
         }
-        TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
+        val profiles = rememberProfiles()
+        ProfileSection(profiles)
+        TunnelList(remember(profiles.active.id) { TunnelStore(context) }, onSelectionChanged = {
             VpnState.restart(context)
         })
-        ProtocolSwitches()
+        key(profiles.active.id) { ProtocolSwitches() }
         Text(
             stringResource(R.string.core_version, Mobile.version()),
             style = MaterialTheme.typography.bodySmall,
@@ -201,6 +203,8 @@ private fun readings(state: VpnState.On): Readings {
 private fun statusText(state: VpnState, readings: Readings?, denied: Boolean): String = when (state) {
     is VpnState.On -> when {
         state.tunnel == null -> stringResource(R.string.status_direct)
+        readings != null && readings.tunnel == null && !TunnelStore(LocalContext.current).exists(state.tunnel) ->
+            stringResource(R.string.status_missing, state.tunnel)
         // Without a status it did not start, because the tunnel that carries it is missing.
         readings != null && readings.tunnel == null -> stringResource(R.string.status_outer_missing, state.tunnel)
         readings?.tunnel?.outerWaiting == true -> stringResource(R.string.status_outer_waiting, state.tunnel, readings.tunnel.outer)

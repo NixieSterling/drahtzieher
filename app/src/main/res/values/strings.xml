@@ -15,6 +15,37 @@
     <string name="permission_denied">Android needs your permission to set up the VPN</string>
     <string name="not_prepared">the VPN permission is missing</string>
 
+    <string name="status_missing">On, but the selected tunnel %1$s does not exist any more. Its traffic is blocked.</string>
+
+    <string name="profile">Profile</string>
+    <string name="profiles">Profiles</string>
+    <string name="profile_default">Default</string>
+    <string name="profile_automatic">Automatic</string>
+    <string name="profile_manage">Manage…</string>
+    <string name="profile_now">Now: %1$s</string>
+    <string name="profile_now_because">Now: %1$s, because of %2$s</string>
+    <string name="profile_shown">Profile: %1$s</string>
+    <string name="profiles_hint">Each profile has its own selected tunnel, routes, app rules, blocked protocols and DNS servers. The tunnels themselves are shared. To edit a profile, choose it in the VPN tab.</string>
+    <string name="profile_rename">Rename</string>
+    <string name="profile_add">New profile from the current one</string>
+    <string name="profile_delete_detail">Its settings are removed. Its Wi-Fis are forgotten and count as other Wi-Fis.</string>
+    <string name="profile_networks">Networks</string>
+    <string name="profile_networks_hint">With “Automatic”, the network decides which profile is used. Anyone can give a Wi-Fi the same name as yours, so think twice before a profile sends sensitive traffic direct.</string>
+    <string name="place_wifi">Wi-Fi “%1$s”</string>
+    <string name="place_unknown_wifi">a Wi-Fi without a known name</string>
+    <string name="place_other_wifi">Other Wi-Fis</string>
+    <string name="place_mobile">Mobile data</string>
+    <string name="wifi_remember">Remember “%1$s”</string>
+    <string name="wifi_by_name">Add Wi-Fi by name</string>
+    <string name="wifi_by_name_hint">Exactly as in the Wi-Fi settings, including upper and lower case</string>
+    <string name="wifi_forget">Forget</string>
+    <string name="wifi_no_location">To recognize a Wi-Fi by its name, Android demands the location permission, with precise location. The app does not use GPS. Until then, every Wi-Fi counts as “other”.</string>
+    <string name="wifi_not_in_background">Choose “Allow all the time”, so that the profile also changes while the app is closed. Until then, every Wi-Fi counts as “other”.</string>
+    <string name="wifi_location_off">Location is switched off, so Android hides the name of the Wi-Fi. Until then, every Wi-Fi counts as “other”.</string>
+    <string name="open_location_settings">Open location settings</string>
+    <string name="allow">Allow</string>
+    <string name="close">Close</string>
+
     <string name="direct">Direct</string>
     <string name="direct_detail">No tunnel, no encryption</string>
     <string name="tunnel_full">%1$s\nTakes all traffic</string>
@@ -108,7 +139,7 @@
     <string name="tunnel_waiting">no answer</string>
     <string name="tunnel_not_found">server not found</string>
     <string name="tunnel_table_off">%1$s\nTable = off: only takes routes and apps you choose</string>
-    <string name="delete_used">Routes, app rules or other tunnels use this tunnel. What they cover will be blocked until you change them.</string>
+    <string name="delete_used">Routes, app rules, other profiles or other tunnels use this tunnel. What they cover will be blocked until you change them.</string>
     <string name="apps_hint">Tap an app to choose its way into the network. Changes apply immediately.</string>
     <string name="apps_search">Search apps</string>
     <string name="apps_rules_only">With rules</string>

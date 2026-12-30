@@ -5,11 +5,11 @@ import androidx.core.content.edit
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Rules
 
-/** Which way connections take, as chosen by the user, together with [RouteStore]. */
-class RuleStore(context: Context) {
-    private val routes = RouteStore(context)
+/** Which way connections take, as chosen by the user in a [profile][ProfileStore], together with [RouteStore]. */
+class RuleStore(context: Context, profile: Long = ProfileStore(context).active) {
+    private val routes = RouteStore(context, profile)
     private val packages = context.packageManager
-    private val preferences = context.getSharedPreferences("rules", Context.MODE_PRIVATE)
+    private val preferences = context.profilePreferences("rules", profile)
 
     var blockIPv4: Boolean
         get() = preferences.getBoolean(BLOCK_IPV4, false)
