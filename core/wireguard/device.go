@@ -62,6 +62,12 @@ func (d *netDevice) configure(addresses []netip.Prefix) error {
 	if err := d.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
 		return fmt.Errorf("enable TCP SACK: %v", err)
 	}
+	// With RACK, gVisor sometimes takes minutes to recover from a burst of lost
+	// packets. Without it, SACK alone does the job.
+	recovery := tcpip.TCPRecovery(0)
+	if err := d.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+		return fmt.Errorf("disable TCP RACK: %v", err)
+	}
 	moderate := tcpip.TCPModerateReceiveBufferOption(true)
 	if err := d.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); err != nil {
 		return fmt.Errorf("enable TCP receive buffer tuning: %v", err)
