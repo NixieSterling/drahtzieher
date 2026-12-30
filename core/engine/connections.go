@@ -46,6 +46,7 @@ type entry struct {
 	info           Connection
 	sent, received atomic.Int64
 	owned          chan struct{} // closed once the owner has been looked up
+	hangUp         func()        // ends the connection, nil unless it is open
 }
 
 // connectionLog remembers recent connections, in memory only.
@@ -60,7 +61,7 @@ func newConnectionLog() *connectionLog {
 	return &connectionLog{names: map[netip.Addr]string{}}
 }
 
-func (l *connectionLog) add(protocol string, remote netip.AddrPort, route string) *entry {
+func (l *connectionLog) add(protocol string, remote netip.AddrPort) *entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.entries) >= maxConnections {
@@ -69,7 +70,7 @@ func (l *connectionLog) add(protocol string, remote netip.AddrPort, route string
 	l.nextID++
 	e := &entry{log: l, owned: make(chan struct{}), info: Connection{
 		ID: l.nextID, Protocol: protocol, Owner: UnknownOwner, Domain: l.names[remote.Addr()],
-		Remote: remote, Route: route, Started: time.Now(),
+		Remote: remote, Started: time.Now(),
 	}}
 	l.entries = append(l.entries, e)
 	return e
@@ -109,6 +110,19 @@ func (l *connectionLog) latest(limit int) []Connection {
 	return out
 }
 
+// open returns the connections that are in use.
+func (l *connectionLog) open() []*entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []*entry
+	for _, e := range l.entries {
+		if e.hangUp != nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // learnNames remembers which name led to which address. Apps connect to
 // addresses, so this is often the only hint at the name.
 func (l *connectionLog) learnNames(name string, addrs []netip.Addr) {
@@ -130,18 +144,28 @@ func (e *entry) update(change func(*Connection)) {
 
 func (e *entry) setOwner(uid int)      { e.update(func(c *Connection) { c.Owner = uid }) }
 func (e *entry) setDomain(name string) { e.update(func(c *Connection) { c.Domain = name }) }
-func (e *entry) opened()               { e.update(func(c *Connection) { c.State = Open }) }
+func (e *entry) setRoute(name string)  { e.update(func(c *Connection) { c.Route = name }) }
+
+func (e *entry) snapshot() (Connection, func()) {
+	e.log.mu.Lock()
+	defer e.log.mu.Unlock()
+	return e.info, e.hangUp
+}
+
+func (e *entry) opened(hangUp func()) {
+	e.update(func(c *Connection) { c.State, e.hangUp = Open, hangUp })
+}
 
 func (e *entry) ended() {
-	e.update(func(c *Connection) { c.State, c.Ended = Closed, time.Now() })
+	e.update(func(c *Connection) { c.State, c.Ended, e.hangUp = Closed, time.Now(), nil })
 }
 
 func (e *entry) failed(err error) {
 	e.update(func(c *Connection) { c.State, c.Err, c.Ended = Failed, reason(err), time.Now() })
 }
 
-// awaitOwner waits for the owner. Android only knows it while the connection
-// exists, so this comes before rejecting one.
+// awaitOwner waits for the owner. The rules need it, and Android only knows it
+// while the connection exists.
 func (e *entry) awaitOwner() {
 	select {
 	case <-e.owned:

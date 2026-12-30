@@ -48,6 +48,7 @@ type Config struct {
 	// Device exchanges one IP packet per Read and Write. The engine closes it.
 	Device io.ReadWriteCloser
 	MTU    int
+	// Dialer opens all connections if Decide is nil.
 	Dialer Dialer
 	// VirtualDNS is the DNS server the phone sees. The engine forwards
 	// queries to the resolver set with SetResolver.
@@ -55,8 +56,9 @@ type Config struct {
 	// Owner returns the UID of the app that opened a connection from local to
 	// remote, or UnknownOwner. It may be nil and may be slow.
 	Owner func(protocol string, local, remote netip.AddrPort) int
-	// Route names the way to an address for display. It may be nil.
-	Route func(netip.Addr) string
+	// Decide picks the way for a connection of the app owner to remote. The name
+	// is for display. Call Reconsider when it starts to decide differently.
+	Decide func(owner int, remote netip.Addr) (way Dialer, name string)
 }
 
 // Resolver names the DNS servers that answer queries, and the way to them.
@@ -95,6 +97,7 @@ type Engine struct {
 
 	dnsAnswered, dnsFailed atomic.Int64
 	dnsError               atomic.Pointer[error]
+	hideIPv4, hideIPv6     atomic.Bool
 }
 
 // New starts forwarding. The engine owns cfg.Device, even if New fails.
@@ -196,6 +199,38 @@ func (e *Engine) Stats() Stats {
 // Connections returns up to limit recent connections, newest first.
 func (e *Engine) Connections(limit int) []Connection {
 	return e.log.latest(limit)
+}
+
+// HideAddresses makes DNS answers claim that names have no IPv4 or no IPv6
+// address, so apps do not even try to use a blocked protocol.
+func (e *Engine) HideAddresses(ipv4, ipv6 bool) {
+	e.hideIPv4.Store(ipv4)
+	e.hideIPv6.Store(ipv6)
+}
+
+// Reconsider ends all connections that would take another way by now. Apps
+// usually connect again right away, and then the new way applies.
+func (e *Engine) Reconsider() {
+	for _, entry := range e.log.open() {
+		e.endIfRerouted(entry)
+	}
+}
+
+func (e *Engine) endIfRerouted(entry *entry) {
+	c, hangUp := entry.snapshot()
+	if hangUp == nil || c.Remote.Addr() == e.cfg.VirtualDNS {
+		return
+	}
+	if _, name := e.decide(c.Owner, c.Remote.Addr()); name != c.Route {
+		hangUp()
+	}
+}
+
+func (e *Engine) decide(owner int, remote netip.Addr) (Dialer, string) {
+	if e.cfg.Decide == nil {
+		return e.cfg.Dialer, ""
+	}
+	return e.cfg.Decide(owner, remote)
 }
 
 // DNSStats returns the current DNS counters.

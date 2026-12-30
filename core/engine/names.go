@@ -36,6 +36,35 @@ func queryName(query []byte) string {
 	return cleanName(q.Name.String())
 }
 
+// emptyAnswer answers a query for the addresses of a hidden protocol with "there
+// are none". It returns nil for all other queries.
+func emptyAnswer(query []byte, hideIPv4, hideIPv6 bool) []byte {
+	if !hideIPv4 && !hideIPv6 {
+		return nil
+	}
+	var p dnsmessage.Parser
+	header, err := p.Start(query)
+	if err != nil {
+		return nil
+	}
+	q, err := p.Question()
+	if err != nil || !(hideIPv4 && q.Type == dnsmessage.TypeA || hideIPv6 && q.Type == dnsmessage.TypeAAAA) {
+		return nil
+	}
+	answer := dnsmessage.Message{
+		Header: dnsmessage.Header{
+			ID: header.ID, Response: true, OpCode: header.OpCode,
+			RecursionDesired: header.RecursionDesired, RecursionAvailable: true,
+		},
+		Questions: []dnsmessage.Question{q},
+	}
+	packed, err := answer.Pack()
+	if err != nil {
+		return nil
+	}
+	return packed
+}
+
 // answerAddrs returns the addresses in a DNS answer.
 func answerAddrs(answer []byte) []netip.Addr {
 	var p dnsmessage.Parser

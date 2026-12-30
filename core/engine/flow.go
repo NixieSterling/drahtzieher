@@ -48,11 +48,7 @@ func source(id stack.TransportEndpointID) netip.AddrPort {
 // it belongs to. That has to start while the connection exists.
 func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
 	src, dst := source(id), destination(id)
-	route := ""
-	if e.cfg.Route != nil && dst.Addr() != e.cfg.VirtualDNS {
-		route = e.cfg.Route(dst.Addr())
-	}
-	entry := e.log.add(protocol, dst, route)
+	entry := e.log.add(protocol, dst)
 	if e.cfg.Owner == nil {
 		close(entry.owned)
 		return entry
@@ -64,16 +60,24 @@ func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
 	return entry
 }
 
+// dial opens the remote side the way the rules say.
+func (e *Engine) dial(entry *entry, network string, dst netip.AddrPort) (net.Conn, error) {
+	entry.awaitOwner()
+	c, _ := entry.snapshot()
+	way, name := e.decide(c.Owner, dst.Addr())
+	entry.setRoute(name)
+	return way.DialContext(e.ctx, network, dst.String())
+}
+
 func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	dst := destination(r.ID())
 	entry := e.record("TCP", r.ID())
 
 	// Connect outside first. If that fails, the app gets an honest refusal
 	// instead of a connection that breaks right away.
-	remote, err := e.dialTCP(dst)
+	remote, err := e.dialTCP(entry, dst)
 	if err != nil {
 		entry.failed(err)
-		entry.awaitOwner()
 		r.Complete(true)
 		return
 	}
@@ -91,10 +95,11 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	e.relay(entry, gonet.NewTCPConn(&wq, ep), remote, 0)
 }
 
-func (e *Engine) dialTCP(dst netip.AddrPort) (net.Conn, error) {
+func (e *Engine) dialTCP(entry *entry, dst netip.AddrPort) (net.Conn, error) {
 	if dst.Addr() != e.cfg.VirtualDNS {
-		return e.cfg.Dialer.DialContext(e.ctx, "tcp", dst.String())
+		return e.dial(entry, "tcp", dst)
 	}
+	entry.awaitOwner()
 	if dst.Port() != dnsPort {
 		return nil, errors.New("the virtual DNS server only offers DNS")
 	}
@@ -131,7 +136,7 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 	}
 	entry := e.record("UDP", r.ID())
 	go func() {
-		remote, err := e.cfg.Dialer.DialContext(e.ctx, "udp", dst.String())
+		remote, err := e.dial(entry, "udp", dst)
 		if err != nil {
 			entry.failed(err)
 			local.Close()
@@ -181,6 +186,9 @@ func (e *Engine) serveDNS(local net.Conn, id stack.TransportEndpointID) {
 }
 
 func (e *Engine) exchangeDNS(query []byte) ([]byte, error) {
+	if answer := emptyAnswer(query, e.hideIPv4.Load(), e.hideIPv6.Load()); answer != nil {
+		return answer, nil
+	}
 	err := errNoDNS
 	resolver := e.resolver()
 	for _, server := range resolver.Servers {
@@ -221,10 +229,12 @@ func (e *Engine) track() func() {
 // ends once neither side has sent anything for that long.
 func (e *Engine) relay(entry *entry, local, remote net.Conn, idle time.Duration) {
 	defer e.track()()
-	entry.opened()
-	defer entry.ended()
 	closeBoth := func() { local.Close(); remote.Close() }
 	defer closeBoth()
+	entry.opened(closeBoth)
+	defer entry.ended()
+	// The rules may have changed while the connection was being opened.
+	e.endIfRerouted(entry)
 	defer context.AfterFunc(e.ctx, closeBoth)()
 
 	r := &relayState{idle: idle}

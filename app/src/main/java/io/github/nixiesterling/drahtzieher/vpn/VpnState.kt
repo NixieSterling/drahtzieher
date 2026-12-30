@@ -1,6 +1,7 @@
 package io.github.nixiesterling.drahtzieher.vpn
 
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
+import io.github.nixiesterling.drahtzieher.data.RuleStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,11 @@ sealed interface VpnState {
 
         /** What the service is doing right now. Service and UI share one process. */
         val current: StateFlow<VpnState> = mutable.asStateFlow()
+
+        /** Makes changed rules take effect, if the VPN is running. */
+        fun applyRules(rules: RuleStore) {
+            (mutable.value as? On)?.engine?.setRules(rules.toCore())
+        }
 
         internal fun set(state: VpnState) {
             mutable.value = state

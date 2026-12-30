@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -21,7 +22,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -103,6 +104,7 @@ type Engine struct {
 	tunnel  *wireguard.Tunnel // nil if everything goes direct
 	dialer  engine.Dialer
 	started time.Time
+	rules   atomic.Pointer[Rules]
 
 	dnsMu      sync.Mutex
 	customDNS  []netip.Addr // chosen by the user, comes first
@@ -112,18 +114,20 @@ type Engine struct {
 
 // Start forwards the traffic of the VPN device with the given file descriptor.
 // With a WireGuard configuration it goes through that tunnel, with an empty one
-// it goes direct. owners may be nil. The core owns the descriptor from here on, even if Start fails.
-func Start(fd int32, config string, owners OwnerLookup) (*Engine, error) {
+// it goes direct. rules and owners may be nil. The core owns the descriptor from
+// here on, even if Start fails.
+func Start(fd int32, config string, rules *Rules, owners OwnerLookup) (*Engine, error) {
 	// Only a non-blocking file can be closed while a read is waiting on it.
 	if err := syscall.SetNonblock(int(fd), true); err != nil {
 		syscall.Close(int(fd))
 		return nil, fmt.Errorf("prepare VPN device: %w", err)
 	}
-	return start(os.NewFile(uintptr(fd), "tun"), config, owners)
+	return start(os.NewFile(uintptr(fd), "tun"), config, rules, owners)
 }
 
-func start(vpn io.ReadWriteCloser, config string, owners OwnerLookup) (*Engine, error) {
+func start(vpn io.ReadWriteCloser, config string, rules *Rules, owners OwnerLookup) (*Engine, error) {
 	e := &Engine{started: time.Now(), dialer: outbound.Direct{}}
+	e.rules.Store(rules.copy())
 	if config != "" {
 		cfg, err := wireguard.ParseConfig(config)
 		if err != nil {
@@ -141,10 +145,9 @@ func start(vpn io.ReadWriteCloser, config string, owners OwnerLookup) (*Engine, 
 	e.engine, err = engine.New(engine.Config{
 		Device:     vpn,
 		MTU:        MTU,
-		Dialer:     e.dialer,
 		VirtualDNS: netip.MustParseAddr(DNSAddress),
 		Owner:      ownerFunc(owners),
-		Route:      e.routeName,
+		Decide:     e.decide,
 	})
 	if err != nil {
 		if e.tunnel != nil {
@@ -152,6 +155,7 @@ func start(vpn io.ReadWriteCloser, config string, owners OwnerLookup) (*Engine, 
 		}
 		return nil, err
 	}
+	e.SetRules(rules)
 	e.applyDNS()
 	return e, nil
 }

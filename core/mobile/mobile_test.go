@@ -59,7 +59,7 @@ PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
 AllowedIPs = 0.0.0.0/0
 Endpoint = 127.0.0.1:9`
 	for config, automatic := range map[string]string{"": "192.0.2.53", tunnel: "10.9.0.1"} {
-		e, err := start(idleDevice{make(chan struct{})}, config, nil)
+		e, err := start(idleDevice{make(chan struct{})}, config, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -51,6 +51,27 @@
     <string name="received">Received</string>
 
     <string name="tab_vpn">VPN</string>
+    <string name="block_ipv4">Block IPv4</string>
+    <string name="block_ipv4_detail">Many servers only have IPv4, so a lot will stop working</string>
+    <string name="block_ipv6">Block IPv6</string>
+    <string name="block_ipv6_detail">Usually harmless, apps use IPv4 instead</string>
+    <string name="tab_apps">Apps</string>
+    <string name="apps_title">App rules</string>
+    <string name="apps_hint">Tap an app to choose its way into the network. Changes apply immediately.</string>
+    <string name="apps_search">Search apps</string>
+    <string name="apps_rules_only">With rules</string>
+    <string name="apps_show_system">Show system</string>
+    <string name="apps_others">All other apps</string>
+    <string name="apps_loading">Loading apps…</string>
+    <string name="action_default">Default</string>
+    <string name="action_default_detail">Like “All other apps”</string>
+    <string name="action_others_default_detail">Through the selected tunnel, or direct without one</string>
+    <string name="action_tunnel">Tunnel</string>
+    <string name="action_tunnel_detail">Only through the tunnel. Blocked while none is selected.</string>
+    <string name="action_direct">Direct</string>
+    <string name="action_direct_detail">Always past the tunnel</string>
+    <string name="action_block">Block</string>
+    <string name="action_block_detail">No connections at all</string>
     <string name="tab_live">Live</string>
     <string name="live_title">Connections</string>
     <string name="live_search">Search app, domain or address</string>

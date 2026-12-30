@@ -4,7 +4,6 @@ import (
 	"net/netip"
 
 	"github.com/NixieSterling/drahtzieher/core/engine"
-	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
 // Protocol numbers as Android expects them.
@@ -30,26 +29,6 @@ func ownerFunc(owners OwnerLookup) func(string, netip.AddrPort, netip.AddrPort) 
 		}
 		return int(owners.Owner(number, local.Addr().String(), int32(local.Port()), remote.Addr().String(), int32(remote.Port())))
 	}
-}
-
-// Values of Connection.Route.
-const (
-	RouteDirect  = "direct"
-	RouteTunnel  = "tunnel"
-	RouteBlocked = "blocked"
-)
-
-func (e *Engine) routeName(addr netip.Addr) string {
-	if e.tunnel == nil {
-		return RouteDirect
-	}
-	switch e.tunnel.Route(addr) {
-	case wireguard.RouteTunnel:
-		return RouteTunnel
-	case wireguard.RouteBlock:
-		return RouteBlocked
-	}
-	return RouteDirect
 }
 
 // Values of Connection.State.

@@ -20,8 +20,8 @@ Inside the core:
 | `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
-**Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
-connections. There are no rules yet.
+**Available today:** the user picks one tunnel or "Direct", and can choose another way for
+each app.
 
 ## From packets to connections
 
@@ -66,6 +66,22 @@ second gVisor network stack that turns connections back into packets.
   the tunnel in use restarts the core with it. The editor blocks screenshots and never lets
   Android store unsaved text, because it contains the private key.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
+
+## Rules
+
+`core/mobile/rules.go` decides for every new connection. The first match wins:
+
+1. Blocked protocol (IPv4 or IPv6)
+2. The rule for the app: tunnel, direct or block
+3. The choice for all other apps, by default the selected tunnel or direct
+
+- **Changes apply immediately:** Open connections that would now take another way are ended.
+- **"Tunnel" never falls back:** Without a tunnel, or for addresses the tunnel does not
+  accept, the app is blocked.
+- **Unknown apps:** If Android cannot tell who owns a connection, step 3 applies.
+- **DNS:** Rules do not cover name lookups, so even blocked apps can look up names. If IPv4
+  or IPv6 is blocked, DNS answers contain no such addresses. The app's own connections to
+  DNS and WireGuard servers are not affected.
 
 ## Live view
 

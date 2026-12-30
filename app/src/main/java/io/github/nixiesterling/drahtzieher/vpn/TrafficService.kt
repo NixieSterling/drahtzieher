@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.IpPrefix
 import android.net.LinkProperties
@@ -17,11 +19,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import io.github.nixiesterling.drahtzieher.MainActivity
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.DnsSettings
+import io.github.nixiesterling.drahtzieher.data.RuleStore
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import java.net.InetAddress
 
@@ -29,6 +33,17 @@ import java.net.InetAddress
 class TrafficService : VpnService() {
     private var engine: Engine? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    // A newly installed app gets a new UID, so its old rule has to be matched again.
+    private val installations = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = VpnState.applyRules(RuleStore(context))
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
+        ContextCompat.registerReceiver(this, installations, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
 
     // Android also starts the service itself, for "always-on VPN" or after the
     // process was killed. Those intents have no action of ours or are null.
@@ -72,7 +87,7 @@ class TrafficService : VpnService() {
         }
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
-        val engine = Mobile.start(device.detachFd(), config, ConnectionOwner(this))
+        val engine = Mobile.start(device.detachFd(), config, RuleStore(this).toCore(), ConnectionOwner(this))
         engine.setCustomDNS(DnsSettings(this).servers)
         CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()
@@ -133,6 +148,7 @@ class TrafficService : VpnService() {
     override fun onRevoke() = shutDown(VpnState.Off)
 
     override fun onDestroy() {
+        unregisterReceiver(installations)
         if (engine != null) shutDown(VpnState.Off)
         super.onDestroy()
     }
