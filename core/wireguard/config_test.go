@@ -104,3 +104,36 @@ func TestRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestTableOff(t *testing.T) {
+	c, err := ParseConfig(strings.Replace(configText("0.0.0.0/0"), "[Interface]", "[Interface]\nTable = off", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"192.0.2.1", "2001:db8::1"} {
+		if got := c.Route(netip.MustParseAddr(addr)); got != RouteDirect {
+			t.Errorf("%s = %v", addr, got)
+		}
+	}
+	if !c.Accepts(netip.MustParseAddr("192.0.2.1")) || c.Full() {
+		t.Error("explicit rules cannot use the tunnel")
+	}
+}
+
+func TestAllowNetwork(t *testing.T) {
+	text := strings.Replace(configText("10.9.0.0/24"), "10.9.0.0/24", "10.9.0.0/24 # office", 1)
+	got, err := AllowNetwork(text, netip.MustParsePrefix("192.168.1.0/24"))
+	if err != nil || got != strings.Replace(text, "10.9.0.0/24 #", "10.9.0.0/24, 192.168.1.0/24 #", 1) {
+		t.Errorf("%v:\n%s", err, got)
+	}
+	if c, err := ParseConfig(got); err != nil || !c.AcceptsNetwork(netip.MustParsePrefix("192.168.1.0/24")) {
+		t.Errorf("result does not work: %v", err)
+	}
+	if again, err := AllowNetwork(got, netip.MustParsePrefix("10.9.0.7/32")); err != nil || again != got {
+		t.Errorf("changed although nothing is missing: %v", err)
+	}
+	peer := text[strings.Index(text, "[Peer]"):]
+	if _, err := AllowNetwork(text+"\n"+peer, netip.MustParsePrefix("192.168.1.0/24")); err == nil {
+		t.Error("guessed the server")
+	}
+}

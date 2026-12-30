@@ -5,8 +5,9 @@ import androidx.core.content.edit
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Rules
 
-/** Which way the connections of apps take, as chosen by the user. */
+/** Which way connections take, as chosen by the user, together with [RouteStore]. */
 class RuleStore(context: Context) {
+    private val routes = RouteStore(context)
     private val packages = context.packageManager
     private val preferences = context.getSharedPreferences("rules", Context.MODE_PRIVATE)
 
@@ -40,11 +41,25 @@ class RuleStore(context: Context) {
         }
         .toMap()
 
+    /** The tunnels that enabled routes and app rules send traffic to. */
+    fun tunnels(): Set<String> =
+        (routes.routes.filter { it.enabled }.map { it.target } + apps().values).mapNotNull(::tunnelOf).toSet()
+
+    /** Keeps routes and app rules working when a tunnel gets another name. */
+    fun renameTunnel(old: String, new: String) {
+        val target = tunnelTarget(new)
+        preferences.edit {
+            for ((key, action) in preferences.all) if (action == tunnelTarget(old)) putString(key, target)
+        }
+        routes.replaceTarget(tunnelTarget(old), target)
+    }
+
     fun toCore(): Rules = Mobile.newRules().also { rules ->
         rules.blockIPv4 = blockIPv4
         rules.blockIPv6 = blockIPv6
         rules.setOthers(others)
         for ((uid, action) in apps()) rules.setApp(uid, action)
+        for (route in routes.routes) if (route.enabled) rules.addRoute(route.networks, route.target)
     }
 
     private companion object {

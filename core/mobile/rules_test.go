@@ -2,7 +2,10 @@ package mobile
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
+
+	"github.com/NixieSterling/drahtzieher/core/engine"
 )
 
 func TestDecide(t *testing.T) {
@@ -46,14 +49,16 @@ AllowedIPs = `
 		if err := rules.SetOthers(tc.others); err != nil {
 			t.Fatal(err)
 		}
-		e, err := start(idleDevice{make(chan struct{})}, tc.config, rules, nil)
-		if err != nil {
-			t.Fatal(err)
+		setup := NewSetup()
+		if tc.config != "" {
+			if err := setup.AddTunnel("Home", tc.config); err != nil {
+				t.Fatal(err)
+			}
+			setup.Select("Home")
 		}
-		if _, got := e.decide(10001, netip.MustParseAddr(tc.addr)); got != tc.want {
+		if got := setup.paths().decide(rules, 10001, netip.MustParseAddr(tc.addr)).route; got != tc.want {
 			t.Errorf("%+v: got %s", tc, got)
 		}
-		e.Stop()
 	}
 }
 
@@ -61,7 +66,7 @@ func TestBlockedProtocolsComeFirst(t *testing.T) {
 	rules := NewRules()
 	rules.BlockIPv6 = true
 	rules.SetApp(10001, ActionDirect)
-	e, err := start(idleDevice{make(chan struct{})}, "", nil, nil)
+	e, err := start(idleDevice{make(chan struct{})}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,5 +80,129 @@ func TestBlockedProtocolsComeFirst(t *testing.T) {
 	}
 	if rules.SetApp(1, "x") == nil || rules.SetOthers(ActionTunnel) == nil {
 		t.Error("accepted an unknown action")
+	}
+}
+
+const testTunnel = `[Interface]
+PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+Address = 10.9.0.2/32
+DNS = 10.9.0.1
+TABLE
+[Peer]
+PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
+Endpoint = 127.0.0.1:9
+AllowedIPs = `
+
+func twoTunnels(t *testing.T, table string) *Setup {
+	t.Helper()
+	setup := NewSetup()
+	for name, allowed := range map[string]string{"Home": "0.0.0.0/0", "Office": "10.0.0.0/8"} {
+		if err := setup.AddTunnel(name, strings.Replace(testTunnel, "TABLE", table, 1)+allowed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup.Select("Home")
+	return setup
+}
+
+func TestRoutesComeBeforeApps(t *testing.T) {
+	setup := twoTunnels(t, "")
+	rules := NewRules()
+	for networks, target := range map[string]string{
+		"10.0.0.0/8": "tunnel:Office", "10.1.0.0/16,198.51.100.7": ActionDirect, "203.0.113.0/24": ActionBlock,
+		"192.168.0.0/16": "tunnel:Office", "172.16.0.0/12": "tunnel:Gone",
+	} {
+		if err := rules.AddRoute(networks, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules.SetApp(10001, ActionBlock)
+	rules.SetApp(10002, "tunnel:Office")
+	for _, tc := range []struct {
+		app          int
+		addr         string
+		route, name  string
+		decidedByNet string
+	}{
+		{0, "10.2.3.4", RouteTunnel, "Office", "10.0.0.0/8"},
+		{0, "10.1.3.4", RouteDirect, "", "10.1.0.0/16"},
+		{0, "203.0.113.9", RouteBlocked, "", "203.0.113.0/24"},
+		{0, "192.0.2.1", RouteTunnel, "Home", ""},
+		{0, "192.168.1.1", RouteBlocked, "", "192.168.0.0/16"}, // not in AllowedIPs
+		{0, "172.16.0.1", RouteBlocked, "", "172.16.0.0/12"},   // no such tunnel
+		{10001, "192.0.2.1", RouteBlocked, "", ""},
+		{10001, "10.2.3.4", RouteTunnel, "Office", "10.0.0.0/8"}, // the route wins
+		{10002, "192.0.2.1", RouteBlocked, "", ""},
+	} {
+		got := setup.paths().decide(rules, tc.app, netip.MustParseAddr(tc.addr))
+		network := ""
+		if got.network.IsValid() {
+			network = got.network.String()
+		}
+		if got.route != tc.route || got.tunnel != tc.name || network != tc.decidedByNet || (got.reason != "") != (tc.route == RouteBlocked) {
+			t.Errorf("%+v: got %+v", tc, got)
+		}
+	}
+	if got, err := setup.Explain(rules, "10.2.3.4"); err != nil || got.Tunnel != "Office" || got.Network != "10.0.0.0/8" {
+		t.Errorf("Explain = %+v, %v", got, err)
+	}
+	if rules.AddRoute("0.0.0.0/0", ActionDirect) == nil || rules.AddRoute("10.0.0.0/8", ActionDefault) == nil || rules.AddRoute("10.0.0.0/8", "tunnel:") == nil {
+		t.Error("accepted a bad route")
+	}
+}
+
+func TestTableOffOnlyFollowsRules(t *testing.T) {
+	p := twoTunnels(t, "Table = off").paths()
+	rules := NewRules()
+	rules.AddRoute("198.51.100.0/24", ActionTunnel)
+	for addr, want := range map[string]string{"192.0.2.1": RouteDirect, "198.51.100.1": RouteTunnel} {
+		if got := p.decide(rules, 0, netip.MustParseAddr(addr)); got.route != want {
+			t.Errorf("%s: %+v", addr, got)
+		}
+	}
+	rules.SetOthers(ActionBlock)
+	rules.BlockIPv4 = true
+	if got := p.decideDNS(rules, netip.MustParseAddr("10.9.0.1")); got.route != RouteTunnel {
+		t.Errorf("DNS: %+v", got)
+	}
+}
+
+// The engine must notice that a connection belongs into another tunnel.
+func TestDialersTellTunnelsApart(t *testing.T) {
+	rules := NewRules()
+	e, err := start(idleDevice{make(chan struct{})}, twoTunnels(t, ""), rules, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Stop()
+	addr := netip.MustParseAddr("10.2.3.4")
+	_, before := e.decide(0, addr)
+	rules.AddRoute("10.0.0.0/8", "tunnel:Office")
+	e.SetRules(rules)
+	way, after := e.decide(0, addr)
+	if before != "tunnel:Home" || after != "tunnel:Office" || way != engine.Dialer(e.tunnels["Office"]) {
+		t.Errorf("before %s, after %s", before, after)
+	}
+	if e.TunnelStatus("Office") == nil || e.TunnelStatus("Gone") != nil {
+		t.Error("wrong status")
+	}
+}
+
+func TestNetworksFromUser(t *testing.T) {
+	list := ParseNetworks("10.0.0.0/8\n192.0.2.1 oops")
+	if list.Networks != "10.0.0.0/8,192.0.2.1" || list.Count != 2 || list.BadCount != 1 || !strings.HasPrefix(list.FirstBad, "line 2: oops") {
+		t.Errorf("%+v", list)
+	}
+	for bits, want := range map[int]string{24: "192.0.2.0/24", 32: "192.0.2.9"} {
+		if got, err := ResizeNetwork("192.0.2.9/16", bits); err != nil || got != want {
+			t.Errorf("%d: %s, %v", bits, got, err)
+		}
+	}
+	info, err := ParseTunnel(strings.Replace(testTunnel, "TABLE", "", 1) + "10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Missing("10.1.0.0/16,192.0.2.0/24"); got != "192.0.2.0/24" || !info.Accepts("10.0.0.0/8") {
+		t.Errorf("missing = %s", got)
 	}
 }

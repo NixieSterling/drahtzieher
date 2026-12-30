@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,14 +18,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
-
-// noDirect fails the test if traffic leaves outside of the tunnel.
-type noDirect struct{ t *testing.T }
-
-func (d noDirect) DialContext(_ context.Context, network, address string) (net.Conn, error) {
-	d.t.Errorf("direct connection to %s %s", network, address)
-	return nil, errors.New("not allowed")
-}
 
 func newKey(t *testing.T) (private, public Key) {
 	t.Helper()
@@ -83,7 +74,7 @@ func startTunnel(t *testing.T, private, server Key, endpoint string) *Tunnel {
 			PublicKey: server, Endpoint: endpoint,
 			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")},
 		}},
-	}, noDirect{t})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

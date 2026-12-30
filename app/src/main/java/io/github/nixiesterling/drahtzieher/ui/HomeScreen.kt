@@ -101,8 +101,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
             }
         }
         TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
-            // Restarts the core with the new choice, but only if it is running.
-            if (on != null) context.startForegroundService(TrafficService.startIntent(context))
+            VpnState.restart(context)
         })
         ProtocolSwitches()
         Text(
@@ -123,12 +122,12 @@ private fun ProtocolSwitches() {
         ProtocolSwitch(stringResource(R.string.block_ipv4), stringResource(R.string.block_ipv4_detail), blockIPv4) {
             store.blockIPv4 = it
             blockIPv4 = it
-            VpnState.applyRules(store)
+            VpnState.applyRules(context)
         }
         ProtocolSwitch(stringResource(R.string.block_ipv6), stringResource(R.string.block_ipv6_detail), blockIPv6) {
             store.blockIPv6 = it
             blockIPv6 = it
-            VpnState.applyRules(store)
+            VpnState.applyRules(context)
         }
     }
 }
@@ -172,11 +171,21 @@ private fun Problem(dns: DNSStatus) {
 }
 
 /** What the core reports once per second. */
-private class Readings(val stats: Stats, val tunnel: TunnelStatus?, val dns: DNSStatus)
+private class Readings(
+    val stats: Stats,
+    val tunnel: TunnelStatus?,
+    val others: Map<String, TunnelStatus>,
+    val dns: DNSStatus,
+)
 
 @Composable
 private fun readings(state: VpnState.On): Readings {
-    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus(), state.engine.dnsStatus())
+    fun read() = Readings(
+        stats = state.engine.stats(),
+        tunnel = state.tunnel?.let(state.engine::tunnelStatus),
+        others = state.others.mapNotNull { name -> state.engine.tunnelStatus(name)?.let { name to it } }.toMap(),
+        dns = state.engine.dnsStatus(),
+    )
     val readings by key(state) {
         produceState(read()) {
             while (true) {
@@ -213,6 +222,18 @@ private fun Counters(readings: Readings) {
                 DateUtils.getRelativeTimeSpanString(
                     lastHandshake * 1000, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS,
                 ).toString(),
+            )
+        }
+        for ((name, status) in readings.others) {
+            Counter(
+                stringResource(R.string.other_tunnel, name),
+                stringResource(
+                    when {
+                        status.notFound -> R.string.tunnel_not_found
+                        status.waiting -> R.string.tunnel_waiting
+                        else -> R.string.tunnel_connected
+                    },
+                ),
             )
         }
         Counter(

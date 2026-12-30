@@ -8,7 +8,7 @@ import org.junit.Test
 class LiveConnectionTest {
     private val connection = LiveConnection(
         id = 1, protocol = "TCP", app = AppInfo("Browser", null), domain = "example.com", ip = "2001:db8::1",
-        port = 443, route = "direct", state = 1, error = "", started = 0, ended = 0, sent = 0, received = 0,
+        port = 443, route = "direct", tunnel = "", state = 1, error = "", started = 0, ended = 0, sent = 0, received = 0,
     )
 
     @Test

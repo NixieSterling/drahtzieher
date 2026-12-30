@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -39,19 +41,22 @@ import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.AppDirectory
 import io.github.nixiesterling.drahtzieher.data.InstalledApp
 import io.github.nixiesterling.drahtzieher.data.RuleStore
+import io.github.nixiesterling.drahtzieher.data.TunnelStore
+import io.github.nixiesterling.drahtzieher.data.tunnelTarget
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Lets the user choose a way for each app: through the tunnel, direct or blocked. */
 @Composable
-fun AppsScreen(modifier: Modifier = Modifier) {
+internal fun AppsPage() {
     val context = LocalContext.current
     val store = remember { RuleStore(context) }
     val directory = remember { AppDirectory(context) }
     val apps by produceState<List<InstalledApp>?>(null) {
         value = withContext(Dispatchers.Default) { directory.installed() }
     }
+    val tunnels = remember { TunnelStore(context).names() }
     var rules by remember { mutableStateOf(store.apps()) }
     var others by remember { mutableStateOf(store.others) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -65,13 +70,12 @@ fun AppsScreen(modifier: Modifier = Modifier) {
         it.matches(search) && (hasRule || !rulesOnly) && (hasRule || showSystem || !it.system || search.isNotBlank())
     }
 
-    LazyColumn(modifier.imePadding()) {
+    LazyColumn(Modifier.imePadding()) {
         item {
             Column(
-                Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 8.dp),
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.apps_title), style = MaterialTheme.typography.headlineMedium)
                 Text(stringResource(R.string.apps_hint), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = search,
@@ -106,13 +110,14 @@ fun AppsScreen(modifier: Modifier = Modifier) {
     choosing?.let { app ->
         ActionDialog(
             title = app.name,
-            actions = listOf(Mobile.ActionDefault, Mobile.ActionTunnel, Mobile.ActionDirect, Mobile.ActionBlock),
+            actions = listOf(Mobile.ActionDefault, Mobile.ActionTunnel) + tunnels.map(::tunnelTarget) +
+                listOf(Mobile.ActionDirect, Mobile.ActionBlock),
             selected = rules[app.uid] ?: Mobile.ActionDefault,
             defaultDetail = stringResource(R.string.action_default_detail),
             onSelect = {
                 store.setApp(app.packages, it)
                 rules = store.apps()
-                VpnState.applyRules(store)
+                VpnState.applyRules(context)
             },
             onClose = { choosing = null },
         )
@@ -126,7 +131,7 @@ fun AppsScreen(modifier: Modifier = Modifier) {
             onSelect = {
                 store.others = it
                 others = it
-                VpnState.applyRules(store)
+                VpnState.applyRules(context)
             },
             onClose = { choosingOthers = false },
         )
@@ -169,7 +174,7 @@ private fun AppRow(
             }
         }
         Text(
-            actionName(action),
+            targetName(action),
             color = when (action) {
                 Mobile.ActionBlock -> MaterialTheme.colorScheme.error
                 Mobile.ActionDefault -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,15 +197,16 @@ private fun ActionDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                 for (action in actions) {
                     Choice(
-                        title = actionName(action),
+                        title = targetName(action),
                         detail = when (action) {
                             Mobile.ActionTunnel -> stringResource(R.string.action_tunnel_detail)
                             Mobile.ActionDirect -> stringResource(R.string.action_direct_detail)
                             Mobile.ActionBlock -> stringResource(R.string.action_block_detail)
-                            else -> defaultDetail
+                            Mobile.ActionDefault -> defaultDetail
+                            else -> stringResource(R.string.action_named_tunnel_detail)
                         },
                         selected = action == selected,
                         onSelect = {
@@ -214,13 +220,3 @@ private fun ActionDialog(
         confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
-
-@Composable
-private fun actionName(action: String) = stringResource(
-    when (action) {
-        Mobile.ActionTunnel -> R.string.action_tunnel
-        Mobile.ActionDirect -> R.string.action_direct
-        Mobile.ActionBlock -> R.string.action_block
-        else -> R.string.action_default
-    },
-)

@@ -36,7 +36,7 @@ class TrafficService : VpnService() {
 
     // A newly installed app gets a new UID, so its old rule has to be matched again.
     private val installations = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = VpnState.applyRules(RuleStore(context))
+        override fun onReceive(context: Context, intent: Intent) = VpnState.applyRules(context)
     }
 
     override fun onCreate() {
@@ -63,11 +63,13 @@ class TrafficService : VpnService() {
         }
     }
 
-    /** Starts with the selected tunnel. Replaces a running core without a gap. */
+    /** Starts the selected tunnel and those that rules need. Replaces a running core without a gap. */
     private fun start() {
         val store = TunnelStore(this)
         val tunnel = store.selected
-        val config = tunnel?.let(store::config).orEmpty()
+        val rules = RuleStore(this)
+        val others = rules.tunnels().filter { it != tunnel && store.exists(it) }.sorted()
+        val setup = store.setup(listOfNotNull(tunnel) + others)
 
         val builder = Builder()
             .setSession(getString(R.string.app_name))
@@ -87,13 +89,13 @@ class TrafficService : VpnService() {
         }
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
-        val engine = Mobile.start(device.detachFd(), config, RuleStore(this).toCore(), ConnectionOwner(this))
+        val engine = Mobile.start(device.detachFd(), setup, rules.toCore(), ConnectionOwner(this))
         engine.setCustomDNS(DnsSettings(this).servers)
         CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()
         this.engine = engine
         followNetwork(engine)
-        VpnState.set(VpnState.On(engine, tunnel))
+        VpnState.set(VpnState.On(engine, tunnel, others))
     }
 
     /** Keeps the core informed about the current network and its DNS servers. */

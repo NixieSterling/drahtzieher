@@ -6,17 +6,19 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"strings"
 
 	"github.com/NixieSterling/drahtzieher/core/engine"
 	"github.com/NixieSterling/drahtzieher/core/outbound"
-	"github.com/NixieSterling/drahtzieher/core/wireguard"
+	"github.com/NixieSterling/drahtzieher/core/routing"
 )
 
 // What a rule does with the connections of an app.
 const (
 	// ActionDefault treats the app like all others.
 	ActionDefault = "default"
-	// ActionTunnel only allows connections through the tunnel.
+	// ActionTunnel only allows connections through the selected tunnel. With a
+	// name behind it, as in "tunnel:Home", it means that tunnel.
 	ActionTunnel = "tunnel"
 	// ActionDirect goes past the tunnel.
 	ActionDirect = "direct"
@@ -27,7 +29,7 @@ const (
 // Values of Connection.Route.
 const (
 	RouteDirect  = "direct"
-	RouteTunnel  = "tunnel"
+	RouteTunnel  = "tunnel" // see Connection.Tunnel
 	RouteBlocked = "blocked"
 )
 
@@ -40,6 +42,7 @@ type Rules struct {
 
 	others string
 	apps   map[int32]string // by UID
+	routes routing.Table
 }
 
 // NewRules returns rules that change nothing.
@@ -49,15 +52,48 @@ func NewRules() *Rules {
 
 // SetApp sets the action for the app with the given UID.
 func (r *Rules) SetApp(uid int32, action string) error {
-	switch action {
-	case ActionDefault:
+	if action == ActionDefault {
 		delete(r.apps, uid)
-	case ActionTunnel, ActionDirect, ActionBlock:
-		r.apps[uid] = action
-	default:
-		return errors.New("unknown action")
+		return nil
+	}
+	if !knownTarget(action) {
+		return errUnknownAction
+	}
+	r.apps[uid] = action
+	return nil
+}
+
+// AddRoute sends networks, separated by commas, to a target: ActionDirect,
+// ActionBlock or a tunnel. More specific networks win, and routes win against
+// the rules of apps. For the same network, the first route counts.
+func (r *Rules) AddRoute(networks, target string) error {
+	if !knownTarget(target) {
+		return errUnknownAction
+	}
+	list, bad := routing.ParseList(networks)
+	if len(bad) > 0 {
+		return bad[0].Err
+	}
+	for _, network := range list {
+		r.routes.Add(network, target)
 	}
 	return nil
+}
+
+var errUnknownAction = errors.New("unknown action")
+
+func knownTarget(target string) bool {
+	switch target {
+	case ActionDirect, ActionBlock, ActionTunnel:
+		return true
+	}
+	_, ok := tunnelName(target)
+	return ok
+}
+
+func tunnelName(target string) (string, bool) {
+	name, ok := strings.CutPrefix(target, ActionTunnel+":")
+	return name, ok && name != ""
 }
 
 // SetOthers sets the action for all apps without their own. The default is to
@@ -68,7 +104,7 @@ func (r *Rules) SetOthers(action string) error {
 		r.others = action
 		return nil
 	}
-	return errors.New("unknown action")
+	return errUnknownAction
 }
 
 func (r *Rules) copy() *Rules {
@@ -77,6 +113,7 @@ func (r *Rules) copy() *Rules {
 	}
 	c := *r
 	c.apps = maps.Clone(r.apps)
+	c.routes = r.routes.Clone()
 	return &c
 }
 
@@ -96,43 +133,32 @@ func (b blocked) DialContext(context.Context, string, string) (net.Conn, error) 
 }
 
 func (e *Engine) decide(owner int, remote netip.Addr) (engine.Dialer, string) {
-	rules := e.rules.Load()
-	switch {
-	case remote.Is4() && rules.BlockIPv4:
-		return blocked("IPv4 is blocked"), RouteBlocked
-	case remote.Is6() && rules.BlockIPv6:
-		return blocked("IPv6 is blocked"), RouteBlocked
-	}
-	action, own := rules.apps[int32(owner)]
-	if !own {
-		action = rules.others
-	}
-	switch action {
-	case ActionDirect:
+	return e.dialer(e.paths.decide(e.rules.Load(), owner, remote))
+}
+
+// dialer turns a decision into action. The name tells tunnels apart, so that
+// the engine notices when a connection should move to another one.
+func (e *Engine) dialer(p path) (engine.Dialer, string) {
+	switch p.route {
+	case RouteDirect:
 		return outbound.Direct{}, RouteDirect
-	case ActionBlock:
-		if own {
-			return blocked("a rule blocks this app"), RouteBlocked
+	case RouteTunnel:
+		if tunnel := e.tunnels[p.tunnel]; tunnel != nil {
+			return tunnel, ActionTunnel + ":" + p.tunnel
 		}
-		return blocked("apps without their own rule are blocked"), RouteBlocked
-	case ActionTunnel:
-		// Never fall back to a direct connection, that would be a silent leak.
-		if e.tunnel == nil {
-			return blocked("this app may only use a tunnel, but none is selected"), RouteBlocked
-		}
-		if e.tunnel.Route(remote) != wireguard.RouteTunnel {
-			return blocked("this app may only use the tunnel, but its AllowedIPs do not contain the address"), RouteBlocked
-		}
-		return e.tunnel, RouteTunnel
 	}
-	if e.tunnel == nil {
-		return outbound.Direct{}, RouteDirect
+	return blocked(p.reason), RouteBlocked
+}
+
+// dnsDialer reaches DNS servers. Rules for apps and protocols are about the
+// traffic of apps, so they do not apply here.
+type dnsDialer struct{ e *Engine }
+
+func (d dnsDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	server, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return nil, err
 	}
-	switch e.tunnel.Route(remote) {
-	case wireguard.RouteTunnel:
-		return e.tunnel, RouteTunnel
-	case wireguard.RouteBlock:
-		return e.tunnel, RouteBlocked
-	}
-	return e.tunnel, RouteDirect
+	way, _ := d.e.dialer(d.e.paths.decideDNS(d.e.rules.Load(), server.Addr()))
+	return way.DialContext(ctx, network, address)
 }

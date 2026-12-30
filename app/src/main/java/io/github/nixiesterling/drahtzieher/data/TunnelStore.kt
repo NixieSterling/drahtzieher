@@ -3,8 +3,10 @@ package io.github.nixiesterling.drahtzieher.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import androidx.core.content.edit
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.core.mobile.Setup
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelInfo
 import java.io.File
 import java.security.KeyStore
@@ -23,6 +25,7 @@ data class Tunnel(val name: String, val info: TunnelInfo?)
  * lives in the Android Keystore and cannot be read by any app, not even this one.
  */
 class TunnelStore(context: Context) {
+    private val rules = RuleStore(context)
     private val directory = File(context.noBackupFilesDir, "tunnels").apply { mkdirs() }
     private val unfinished = File(context.noBackupFilesDir, "tunnel.tmp")
     private val preferences = context.getSharedPreferences("tunnels", Context.MODE_PRIVATE)
@@ -32,7 +35,9 @@ class TunnelStore(context: Context) {
         get() = preferences.getString(SELECTED, null)
         set(name) = preferences.edit { putString(SELECTED, name) }
 
-    fun list(): List<Tunnel> = directory.list().orEmpty().sorted().map { name ->
+    fun names(): List<String> = directory.list().orEmpty().sorted()
+
+    fun list(): List<Tunnel> = names().map { name ->
         Tunnel(name, runCatching { Mobile.parseTunnel(config(name)) }.getOrNull())
     }
 
@@ -59,6 +64,7 @@ class TunnelStore(context: Context) {
         check(unfinished.renameTo(File(directory, name))) { "the phone could not store the file" }
         if (original != null && original != name) {
             if (selected == original) selected = name
+            rules.renameTunnel(original, name)
             File(directory, original).delete()
         }
     }
@@ -69,6 +75,14 @@ class TunnelStore(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, IV_SIZE))
         cipher.updateAAD(name.toByteArray())
         return String(cipher.doFinal(data, IV_SIZE, data.size - IV_SIZE))
+    }
+
+    /** Prepares the tunnels [names] for the core. Leaves out those it cannot read. */
+    fun setup(names: Collection<String>): Setup = Mobile.newSetup().also { setup ->
+        for (name in names) {
+            runCatching { setup.addTunnel(name, config(name)) }.onFailure { Log.w("TunnelStore", "Skipped a tunnel", it) }
+        }
+        setup.select(selected.orEmpty())
     }
 
     fun delete(name: String) {

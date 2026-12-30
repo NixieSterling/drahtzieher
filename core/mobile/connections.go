@@ -48,6 +48,7 @@ type Connection struct {
 	IP       string
 	Port     int32
 	Route    string // empty for DNS
+	Tunnel   string // the name of the tunnel, if it uses one
 	State    int
 	// Error is the reason if the connection failed.
 	Error string
@@ -81,6 +82,9 @@ func (c *Connections) Get(i int) *Connection {
 		IP: item.Remote.Addr().String(), Port: int32(item.Remote.Port()), Route: item.Route,
 		State: int(item.State), Error: item.Err, Started: item.Started.UnixMilli(),
 		Sent: item.Sent, Received: item.Received,
+	}
+	if name, ok := tunnelName(item.Route); ok {
+		connection.Route, connection.Tunnel = RouteTunnel, name
 	}
 	if !item.Ended.IsZero() {
 		connection.Ended = item.Ended.UnixMilli()
