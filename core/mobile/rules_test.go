@@ -162,7 +162,7 @@ func TestTableOffOnlyFollowsRules(t *testing.T) {
 	}
 	rules.SetOthers(ActionBlock)
 	rules.BlockIPv4 = true
-	if got := p.decideDNS(rules, netip.MustParseAddr("10.9.0.1")); got.route != RouteTunnel {
+	if got := p.decideDNS(rules, "", netip.MustParseAddr("10.9.0.1")); got.route != RouteTunnel {
 		t.Errorf("DNS: %+v", got)
 	}
 }
@@ -204,5 +204,75 @@ func TestNetworksFromUser(t *testing.T) {
 	}
 	if got := info.Missing("10.1.0.0/16,192.0.2.0/24"); got != "192.0.2.0/24" || !info.Accepts("10.0.0.0/8") {
 		t.Errorf("missing = %s", got)
+	}
+}
+
+func TestDNSPerTunnel(t *testing.T) {
+	config := func(dns, allowed string) string {
+		return strings.Replace(strings.Replace(testTunnel, "TABLE", "", 1), "DNS = 10.9.0.1", "DNS = "+dns, 1) + allowed
+	}
+	for _, tc := range []struct{ selected, servers string }{
+		{"", "192.0.2.53"}, {"Office", "192.0.2.53"}, {"Full", "10.8.0.1"}, {"Plain", "10.7.0.1"},
+	} {
+		setup := NewSetup()
+		setup.AddTunnel("Full", config("10.8.0.1, full.lan", "0.0.0.0/0"))
+		setup.AddTunnel("Office", config("10.9.0.1, corp.example", "10.9.0.0/16"))
+		setup.AddTunnel("Plain", config("10.7.0.1", "10.7.0.0/16"))
+		setup.Select(tc.selected)
+		e, err := start(idleDevice{make(chan struct{})}, setup, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.SetNetworkDNS("192.0.2.53")
+		status := e.DNSStatus()
+		if status.Servers != tc.servers || !strings.Contains(status.Zones, "corp.example\t10.9.0.1\tOffice") || strings.Count(status.Zones, "\n") != 1 {
+			t.Errorf("%q: %+v", tc.selected, status)
+		}
+		server := netip.MustParseAddr("10.9.0.1")
+		if got := e.paths.decideDNS(NewRules(), "Office", server); got.tunnel != "Office" {
+			t.Errorf("%q: way to the server is %+v", tc.selected, got)
+		}
+		if got := e.paths.decideDNS(NewRules(), "Plain", server); got.route != RouteBlocked {
+			t.Errorf("%q: query leaves past the tunnel: %+v", tc.selected, got)
+		}
+		e.Stop()
+	}
+}
+
+func TestOuterTunnels(t *testing.T) {
+	addr := netip.MustParseAddr("10.2.3.4")
+	for _, tc := range []struct {
+		name          string
+		home, office  string // what carries them
+		works, others bool   // whether Home and Office work
+	}{
+		{"none", "", "", true, true},
+		{"one", "Office", "", true, true},
+		{"missing", "Gone", "", false, true},
+		{"missing further out", "Office", "Gone", false, false},
+		{"circle", "Office", "Home", false, false},
+		{"itself", "Home", "", false, true},
+		{"next to a circle", "Office", "Office", false, false},
+	} {
+		setup := twoTunnels(t, "")
+		setup.SetOuter("Home", tc.home)
+		setup.SetOuter("Office", tc.office)
+		rules := NewRules()
+		rules.SetApp(1, "tunnel:Office")
+		e, err := start(idleDevice{make(chan struct{})}, setup, rules, nil)
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		for owner, works := range map[int]bool{0: tc.works, 1: tc.others} {
+			way, route := e.decide(owner, addr)
+			_, isBlocked := way.(blocked)
+			if (route != RouteBlocked) != works || isBlocked == works {
+				t.Errorf("%s: app %d: %s", tc.name, owner, route)
+			}
+		}
+		if s := e.TunnelStatus("Home"); (s != nil) != tc.works || s != nil && (s.Outer != tc.home || s.OuterWaiting != (tc.home != "")) {
+			t.Errorf("%s: status %+v", tc.name, s)
+		}
+		e.Stop()
 	}
 }

@@ -2,6 +2,7 @@ package io.github.nixiesterling.drahtzieher.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -42,17 +44,19 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.nixiesterling.drahtzieher.R
 
 /** What the editor starts with. [original] is null if the tunnel is not stored yet. */
-class Draft(val original: String?, val name: String, val config: String)
+class Draft(val original: String?, val name: String, val config: String, val outer: String? = null)
 
 /**
  * Edits the name and configuration of a tunnel on the whole screen.
  *
+ * [outers] are the tunnels that can carry this one.
  * [onSave] stores the result and returns what is wrong with it, or null.
  */
 @Composable
 fun TunnelEditor(
     draft: Draft,
-    onSave: (name: String, config: String, keepCopy: Boolean) -> String?,
+    outers: List<String>,
+    onSave: (name: String, config: String, outer: String?, keepCopy: Boolean) -> String?,
     onDelete: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -60,13 +64,14 @@ fun TunnelEditor(
     // key to Android in plain text.
     var name by remember { mutableStateOf(draft.name) }
     var config by remember { mutableStateOf(draft.config) }
+    var outer by remember { mutableStateOf(draft.outer) }
     var keepCopy by remember { mutableStateOf(false) }
     var showKeys by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var discarding by remember { mutableStateOf(false) }
 
     fun close() {
-        val changed = draft.original == null || name != draft.name || config != draft.config
+        val changed = draft.original == null || name != draft.name || config != draft.config || outer != draft.outer
         if (changed) discarding = true else onClose()
     }
 
@@ -116,12 +121,18 @@ fun TunnelEditor(
                     ),
                 )
                 Option(stringResource(R.string.show_keys), showKeys) { showKeys = it }
+                if (outers.isNotEmpty() || draft.outer != null) {
+                    OuterChoice(outers, outer) {
+                        outer = it
+                        error = null
+                    }
+                }
                 if (draft.original != null) {
                     Option(stringResource(R.string.keep_copy), keepCopy) { keepCopy = it }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = name.isNotBlank(), onClick = { error = onSave(name, config, keepCopy) }) {
+                    Button(enabled = name.isNotBlank(), onClick = { error = onSave(name, config, outer, keepCopy) }) {
                         Text(stringResource(R.string.save))
                     }
                     TextButton(onClick = ::close) { Text(stringResource(R.string.cancel)) }
@@ -146,6 +157,27 @@ fun TunnelEditor(
                 TextButton(onClick = { discarding = false }) { Text(stringResource(R.string.keep_editing)) }
             },
         )
+    }
+}
+
+/** Lets the user choose which tunnel carries this one. */
+@Composable
+private fun OuterChoice(outers: List<String>, selected: String?, onSelect: (String?) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.connect_through), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The current one may have been deleted. Hiding it would hide the problem.
+            for (name in listOf(null) + (outers + listOfNotNull(selected)).distinct()) {
+                FilterChip(
+                    selected = name == selected,
+                    onClick = { onSelect(name) },
+                    label = { Text(name ?: stringResource(R.string.direct)) },
+                )
+            }
+        }
+        if (selected != null) {
+            Text(stringResource(R.string.connect_through_hint, selected), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

@@ -20,6 +20,15 @@
     <string name="tunnel_full">%1$s\nTakes all traffic</string>
     <string name="tunnel_split">%1$s\nOnly takes %2$s, the rest goes direct</string>
     <string name="tunnel_without_dns">No DNS server set: website names are looked up outside of the tunnel</string>
+    <string name="tunnel_through">Connects through %1$s</string>
+    <string name="tunnel_outer_missing">Blocked: connects through %1$s, which does not exist</string>
+    <string name="connect_through">Connect through</string>
+    <string name="connect_through_hint">The server is only contacted through %1$s. This is slower and uses more battery. If the server has a name instead of an IP address, %1$s needs a DNS server in its configuration.</string>
+    <string name="tunnel_outer_waiting">waiting for %1$s</string>
+    <string name="tunnel_refused">AllowedIPs of %1$s do not contain the server</string>
+    <string name="status_outer_waiting">On, but %1$s has to wait: the tunnel that carries it, %2$s, does not work yet. Its traffic is blocked.</string>
+    <string name="status_refused">On, but AllowedIPs of %1$s do not contain the server of %2$s. Its traffic is blocked.</string>
+    <string name="status_outer_missing">On, but the tunnel that carries %1$s does not exist. Its traffic is blocked.</string>
     <string name="tunnel_unreadable">Cannot be read any more. Delete and import it again.</string>
     <string name="import_file">Import file</string>
     <string name="scan_qr">Scan QR code</string>
@@ -75,6 +84,7 @@
     <string name="route_networks">IP addresses or networks</string>
     <string name="route_networks_example">192.168.1.0/24</string>
     <string name="route_networks_hint">Type or paste one or many</string>
+    <string name="route_address_hint">Large services change their addresses often. A rule for the app is more reliable then.</string>
     <string name="route_presets">Fill in</string>
     <string name="route_target">Send to</string>
     <string name="route_name">Name (optional)</string>
@@ -98,7 +108,7 @@
     <string name="tunnel_waiting">no answer</string>
     <string name="tunnel_not_found">server not found</string>
     <string name="tunnel_table_off">%1$s\nTable = off: only takes routes and apps you choose</string>
-    <string name="delete_used">Routes or app rules use this tunnel. What they cover will be blocked until you change them.</string>
+    <string name="delete_used">Routes, app rules or other tunnels use this tunnel. What they cover will be blocked until you change them.</string>
     <string name="apps_hint">Tap an app to choose its way into the network. Changes apply immediately.</string>
     <string name="apps_search">Search apps</string>
     <string name="apps_rules_only">With rules</string>
@@ -134,6 +144,8 @@
     <string name="live_port">Port</string>
     <string name="live_route">Route</string>
     <string name="live_route_direct">direct</string>
+    <string name="live_add_route">Route…</string>
+    <string name="live_app_rule">App rule…</string>
     <string name="live_started">Started</string>
     <string name="live_duration">Duration</string>
     <string name="tab_dns">DNS</string>
@@ -150,6 +162,7 @@
     <string name="dns_status_off">The VPN is off. Your choice applies once you start it.</string>
     <string name="dns_in_use">In use</string>
     <string name="dns_none">none</string>
+    <string name="dns_zone">%1$s\nthrough %2$s</string>
     <string name="dns_answered">Answered</string>
     <string name="dns_failed">Failed</string>
     <string name="dns_last_error">Last error: %1$s</string>

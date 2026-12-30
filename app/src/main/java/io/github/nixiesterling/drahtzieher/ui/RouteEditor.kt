@@ -117,6 +117,7 @@ internal fun RouteEditor(
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
                 )
                 if (parsed.count == 1L && parsed.badCount == 0L) Sizes(parsed.networks) { text = it }
+                Text(stringResource(R.string.route_address_hint), style = MaterialTheme.typography.bodySmall)
 
                 Text(stringResource(R.string.route_presets), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

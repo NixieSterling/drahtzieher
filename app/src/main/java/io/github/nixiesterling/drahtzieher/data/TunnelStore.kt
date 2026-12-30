@@ -47,24 +47,47 @@ class TunnelStore(context: Context) {
     fun unusedName(name: String): String =
         generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { !exists(it) }
 
+    /** The tunnel that carries the tunnel [name], or null if it connects directly. */
+    fun outer(name: String): String? = preferences.getString(OUTER + name, null)
+
+    /** The tunnels that can carry [name] without going in circles. */
+    fun possibleOuters(name: String?): List<String> =
+        names().filter { it != name && (name == null || !isCircle(name, it, name, ::outer)) }
+
+    /** Whether other tunnels connect through the tunnel [name]. */
+    fun carriesOthers(name: String) = names().any { outer(it) == name }
+
+    /** The selected tunnel, those that rules use, and all that carry them. */
+    fun needed(): Set<String> {
+        val used = listOfNotNull(selected) + rules.tunnels().sorted()
+        return used.flatMap { listOf(it) + carriers(it, ::outer) }.filter(::exists).toSet()
+    }
+
     /**
      * Checks and stores a configuration. It takes the place of the tunnel
-     * [original], which may have had another name.
+     * [original], which may have had another name, and connects through [outer].
      */
-    fun save(name: String, config: String, original: String? = null) {
+    fun save(name: String, config: String, original: String? = null, outer: String? = original?.let(::outer)) {
         Mobile.parseTunnel(config)
         require(name == tunnelName(name)) { "unsafe name" }
         require(name == original || !exists(name)) { "the name is taken" }
+        require(!isCircle(name, outer, original, ::outer)) { "the tunnel would run through itself" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         // The name is part of the check, so files cannot be swapped unnoticed.
         cipher.updateAAD(name.toByteArray())
         // First into another file, so an interruption cannot destroy the old one.
         unfinished.writeBytes(cipher.iv + cipher.doFinal(config.toByteArray()))
+        // Before the tunnel exists, so that it can never start without its outer one.
+        preferences.edit(commit = true) { putString(OUTER + name, outer) }
         check(unfinished.renameTo(File(directory, name))) { "the phone could not store the file" }
         if (original != null && original != name) {
             if (selected == original) selected = name
             rules.renameTunnel(original, name)
+            preferences.edit(commit = true) {
+                for (inner in names()) if (outer(inner) == original) putString(OUTER + inner, name)
+                remove(OUTER + original)
+            }
             File(directory, original).delete()
         }
     }
@@ -80,6 +103,7 @@ class TunnelStore(context: Context) {
     /** Prepares the tunnels [names] for the core. Leaves out those it cannot read. */
     fun setup(names: Collection<String>): Setup = Mobile.newSetup().also { setup ->
         for (name in names) {
+            setup.setOuter(name, outer(name).orEmpty())
             runCatching { setup.addTunnel(name, config(name)) }.onFailure { Log.w("TunnelStore", "Skipped a tunnel", it) }
         }
         setup.select(selected.orEmpty())
@@ -87,6 +111,7 @@ class TunnelStore(context: Context) {
 
     fun delete(name: String) {
         File(directory, name).delete()
+        preferences.edit { remove(OUTER + name) }
         if (selected == name) selected = null
     }
 
@@ -108,6 +133,7 @@ class TunnelStore(context: Context) {
 
     private companion object {
         const val SELECTED = "selected"
+        const val OUTER = "outer:"
         const val KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "tunnels"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

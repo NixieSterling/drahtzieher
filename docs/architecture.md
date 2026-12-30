@@ -60,6 +60,13 @@ second gVisor network stack that turns connections back into packets.
   takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
 - **DNS:** Queries go to the servers in the configuration, unless the user chose others in
   the DNS tab. Without any, they go to the servers of the current network, outside of the tunnel. The app points that out.
+- **DNS for domains:** `DNS = 10.0.0.1, home.lan` means that the server only answers for names
+  below `home.lan`, always through this tunnel. If the selected tunnel takes all traffic, it
+  gets the other queries, too. Queries over TCP, which are rare, ignore domains.
+- **Tunnel through tunnel:** With "Connect through", `core/wireguard/bind.go` hands the
+  encrypted packets of a tunnel to another one instead of the network. The outer tunnel also
+  looks up the name of the server. Packets become smaller to make room for the second
+  encryption. If the outer tunnel is missing or does not work, the inner one is blocked.
 - **Changing server addresses:** The core looks the server up again when the network
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
@@ -81,8 +88,8 @@ second gVisor network stack that turns connections back into packets.
 - **Changes apply immediately:** Open connections that would now take another way are ended.
 - **Routes win against apps:** A route even lets a blocked app through. That is why a route
   cannot cover all addresses.
-- **Tunnels start when needed:** The selected one, and all that enabled routes or app rules
-  use.
+- **Tunnels start when needed:** The selected one, all that enabled routes or app rules
+  use, and those that carry them.
 - **No fallback:** If a rule names a tunnel that is missing, does not answer or does not
   accept the address, the connection is blocked. It never goes direct instead.
 - **Unknown apps:** If Android cannot tell who owns a connection, step 4 applies.

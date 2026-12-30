@@ -152,13 +152,17 @@ func (e *Engine) dialer(p path) (engine.Dialer, string) {
 
 // dnsDialer reaches DNS servers. Rules for apps and protocols are about the
 // traffic of apps, so they do not apply here.
-type dnsDialer struct{ e *Engine }
+type dnsDialer struct {
+	e *Engine
+	// tunnel is the one whose configuration names the server, if it is for a zone.
+	tunnel string
+}
 
 func (d dnsDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	server, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return nil, err
 	}
-	way, _ := d.e.dialer(d.e.paths.decideDNS(d.e.rules.Load(), server.Addr()))
+	way, _ := d.e.dialer(d.e.paths.decideDNS(d.e.rules.Load(), d.tunnel, server.Addr()))
 	return way.DialContext(ctx, network, address)
 }

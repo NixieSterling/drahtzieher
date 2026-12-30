@@ -76,30 +76,29 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
     }
 
     fun edit(name: String) {
-        error = runCatching { draft = Draft(name, name, store.config(name)) }
+        error = runCatching { draft = Draft(name, name, store.config(name), store.outer(name)) }
             .exceptionOrNull()?.let { resources.getString(R.string.tunnel_unreadable) }
     }
 
     /** Returns what is wrong, or null if everything is stored. */
-    fun save(original: String?, input: String, config: String, keepCopy: Boolean): String? {
+    fun save(original: String?, input: String, config: String, outer: String?, keepCopy: Boolean): String? {
         val name = tunnelName(input)
         if (name != original && store.exists(name)) return resources.getString(R.string.name_taken, name)
         try {
             Mobile.parseTunnel(config) // before the copy, or each attempt would leave one
             if (original != null && keepCopy) {
                 val copy = tunnelName(resources.getString(R.string.copy_name, original.take(20)))
-                store.save(store.unusedName(copy), store.config(original))
+                store.save(store.unusedName(copy), store.config(original), outer = store.outer(original))
             }
-            store.save(name, config, original)
+            store.save(name, config, original, outer)
         } catch (e: Exception) {
             return resources.getString(R.string.tunnel_save_failed, e.message)
         }
         tunnels = store.list()
         draft = null
-        if (original != null) {
-            if (original == selected) selected = name
-            VpnState.tunnelChanged(context, name)
-        }
+        if (original != null && original == selected) selected = name
+        // Rules may already refer to the name of a new tunnel.
+        VpnState.tunnelChanged(context, name)
         return null
     }
 
@@ -123,7 +122,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
             for (tunnel in tunnels) {
                 Choice(
                     title = tunnel.name,
-                    detail = detail(tunnel),
+                    detail = detail(tunnel, store.outer(tunnel.name), tunnels),
                     selected = selected == tunnel.name,
                     onSelect = { select(tunnel.name) },
                     enabled = tunnel.info != null,
@@ -154,7 +153,8 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
     draft?.let { current ->
         TunnelEditor(
             draft = current,
-            onSave = { name, config, keepCopy -> save(current.original, name, config, keepCopy) },
+            outers = remember(current) { store.possibleOuters(current.original) },
+            onSave = { name, config, outer, keepCopy -> save(current.original, name, config, outer, keepCopy) },
             onDelete = { deleting = current.original },
             onClose = { draft = null },
         )
@@ -165,7 +165,7 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.delete_question, name)) },
             text = {
-                val used = remember(name) { name in RuleStore(context).tunnels() }
+                val used = remember(name) { name in RuleStore(context).tunnels() || store.carriesOthers(name) }
                 Text(stringResource(R.string.delete_detail) + if (used) "\n\n" + stringResource(R.string.delete_used) else "")
             },
             confirmButton = {
@@ -183,6 +183,14 @@ fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
             },
         )
     }
+}
+
+@Composable
+private fun detail(tunnel: Tunnel, outer: String?, tunnels: List<Tunnel>): String {
+    val text = detail(tunnel)
+    if (outer == null) return text
+    val usable = tunnels.any { it.name == outer && it.info != null }
+    return "$text\n" + stringResource(if (usable) R.string.tunnel_through else R.string.tunnel_outer_missing, outer)
 }
 
 @Composable

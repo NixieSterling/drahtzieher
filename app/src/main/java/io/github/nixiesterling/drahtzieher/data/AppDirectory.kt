@@ -10,7 +10,7 @@ import androidx.core.graphics.drawable.toBitmap
 import java.util.concurrent.ConcurrentHashMap
 
 /** Name and icon of an app. [name] is null if Android does not know it. */
-class AppInfo(val name: String?, val icon: Bitmap?)
+class AppInfo(val name: String?, val icon: Bitmap?, val packages: List<String> = emptyList())
 
 /**
  * An app that may use the network. Android tells apps apart by UID, so [packages]
@@ -59,7 +59,7 @@ class AppDirectory(context: Context) {
     private fun load(uid: Int): AppInfo {
         if (uid < 0) return AppInfo(null, null)
         // System components often share one UID. None of their names would be right.
-        val candidates = packages.getPackagesForUid(uid).orEmpty()
+        val candidates = packages.getPackagesForUid(uid).orEmpty().sorted()
         val app = candidates.singleOrNull()?.let {
             runCatching { packages.getApplicationInfo(it, 0) }.getOrNull()
         }
@@ -70,10 +70,10 @@ class AppDirectory(context: Context) {
                 DNS_UID -> "Android DNS"
                 else -> packages.getNameForUid(uid)?.substringBefore(':') ?: "UID $uid"
             }
-            return AppInfo(name, null)
+            return AppInfo(name, null, candidates)
         }
         val icon = runCatching { app.loadIcon(packages).toBitmap(iconSize, iconSize) }.getOrNull()
-        return AppInfo(app.loadLabel(packages).toString(), icon)
+        return AppInfo(app.loadLabel(packages).toString(), icon, candidates)
     }
 
     private companion object {

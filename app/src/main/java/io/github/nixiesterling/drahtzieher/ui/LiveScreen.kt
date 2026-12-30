@@ -21,12 +21,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,8 +43,13 @@ import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.AppDirectory
 import io.github.nixiesterling.drahtzieher.data.LiveConnection
+import io.github.nixiesterling.drahtzieher.data.Route
+import io.github.nixiesterling.drahtzieher.data.RouteStore
+import io.github.nixiesterling.drahtzieher.data.Tunnel
+import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import io.github.nixiesterling.drahtzieher.data.address
 import io.github.nixiesterling.drahtzieher.data.liveConnections
+import io.github.nixiesterling.drahtzieher.data.tunnelTarget
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +109,9 @@ private fun Connections(state: VpnState.On, filter: (LiveConnection) -> Boolean)
     var all by remember { mutableStateOf(emptyList<LiveConnection>()) }
     var expanded by rememberSaveable { mutableStateOf<Long?>(null) }
 
+    var routing by remember { mutableStateOf<LiveConnection?>(null) }
+    var ruling by remember { mutableStateOf<LiveConnection?>(null) }
+
     LaunchedEffect(state) {
         while (true) {
             val latest = withContext(Dispatchers.Default) { state.engine.liveConnections(apps) }
@@ -117,16 +127,64 @@ private fun Connections(state: VpnState.On, filter: (LiveConnection) -> Boolean)
     if (shown.isEmpty()) Hint(stringResource(R.string.live_empty))
     LazyColumn(state = list) {
         items(shown, key = { it.id }) { connection ->
-            Item(connection, expanded == connection.id) {
-                expanded = if (expanded == connection.id) null else connection.id
-            }
+            Item(
+                connection = connection,
+                expanded = expanded == connection.id,
+                onRoute = { routing = connection },
+                onAppRule = { ruling = connection },
+                onClick = { expanded = if (expanded == connection.id) null else connection.id },
+            )
             HorizontalDivider()
         }
     }
+
+    routing?.let { connection -> RouteFor(connection) { routing = null } }
+    ruling?.let { connection ->
+        AppRuleDialog(connection.uid, appName(connection), connection.app.packages) { ruling = null }
+    }
+}
+
+/** Opens the editor with a route for the address of [connection]. */
+@Composable
+private fun RouteFor(connection: LiveConnection, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { RouteStore(context) }
+    // Reading the tunnels takes a moment because of the encryption.
+    val tunnels by produceState<List<Tunnel>?>(null) {
+        value = withContext(Dispatchers.Default) { TunnelStore(context).list() }
+    }
+    val route = remember {
+        val target = if (connection.tunnel.isEmpty()) Mobile.ActionDirect else tunnelTarget(connection.tunnel)
+        store.routes.find { it.networks == connection.ip } ?: Route(0, connection.domain.take(40), connection.ip, target)
+    }
+
+    fun changed() {
+        onClose()
+        VpnState.applyRules(context)
+    }
+    RouteEditor(
+        route = route,
+        tunnels = tunnels ?: return,
+        onSave = {
+            store.save(it)
+            changed()
+        },
+        onDelete = {
+            store.delete(route.id)
+            changed()
+        },
+        onClose = onClose,
+    )
 }
 
 @Composable
-private fun Item(connection: LiveConnection, expanded: Boolean, onClick: () -> Unit) {
+private fun Item(
+    connection: LiveConnection,
+    expanded: Boolean,
+    onRoute: () -> Unit,
+    onAppRule: () -> Unit,
+    onClick: () -> Unit,
+) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -156,7 +214,15 @@ private fun Item(connection: LiveConnection, expanded: Boolean, onClick: () -> U
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (expanded) Details(connection)
+        if (expanded) {
+            Details(connection)
+            Row(Modifier.padding(start = 36.dp)) {
+                if (!connection.isDns) TextButton(onClick = onRoute) { Text(stringResource(R.string.live_add_route)) }
+                if (connection.app.packages.isNotEmpty()) {
+                    TextButton(onClick = onAppRule) { Text(stringResource(R.string.live_app_rule)) }
+                }
+            }
+        }
     }
 }
 

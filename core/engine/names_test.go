@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -107,5 +108,35 @@ func TestEmptyAnswer(t *testing.T) {
 	}
 	if !m.Response || m.RCode != dnsmessage.RCodeSuccess || len(m.Answers) != 0 || len(m.Questions) != 1 {
 		t.Errorf("answer = %+v", m)
+	}
+}
+
+func TestZonesHaveTheirOwnServers(t *testing.T) {
+	p, e := start(t, internet{})
+	answer := func(ip string) internet {
+		return internet{"udp 192.0.2.53:53": func(c net.Conn) {
+			c.Read(make([]byte, 512))
+			c.Write(dnsMessage(t, "answer.example.", ip))
+		}}
+	}
+	server := []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+	e.SetResolver(Resolver{Servers: server, Dialer: answer("192.0.2.1"), Zones: []Zone{
+		{"lan", server, answer("192.0.2.2")}, {"home.lan", server, answer("192.0.2.3")}, {"home.lan", server, answer("192.0.2.4")},
+	}})
+	for name, want := range map[string]string{
+		"example.com.": "192.0.2.1", "nas.lan.": "192.0.2.2", "NAS.Home.LAN.": "192.0.2.3", "home.lan.": "192.0.2.3", "nothome.lan.": "192.0.2.2", "wlan.": "192.0.2.1",
+	} {
+		c, err := p.dial(t, "udp", "198.18.53.2:53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		c.Write(dnsMessage(t, name))
+		buf := make([]byte, 512)
+		n, err := c.Read(buf)
+		if got := answerAddrs(buf[:n]); err != nil || len(got) != 1 || got[0].String() != want {
+			t.Errorf("%s: %v, %v, want %s", name, got, err, want)
+		}
+		c.Close()
 	}
 }

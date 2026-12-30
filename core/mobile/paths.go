@@ -3,7 +3,9 @@ package mobile
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/NixieSterling/drahtzieher/core/routing"
@@ -13,12 +15,13 @@ import (
 // Setup names the tunnels an engine starts with.
 type Setup struct {
 	configs  map[string]*wireguard.Config
+	outers   map[string]string
 	selected string
 }
 
 // NewSetup returns a setup without tunnels, where everything goes direct.
 func NewSetup() *Setup {
-	return &Setup{configs: map[string]*wireguard.Config{}}
+	return &Setup{configs: map[string]*wireguard.Config{}, outers: map[string]string{}}
 }
 
 // AddTunnel adds a tunnel with a WireGuard configuration.
@@ -34,6 +37,12 @@ func (s *Setup) AddTunnel(name, config string) error {
 	return nil
 }
 
+// SetOuter makes the tunnel name connect to its server through the tunnel outer.
+// If that one is missing or the tunnels form a circle, name is blocked.
+func (s *Setup) SetOuter(name, outer string) {
+	s.outers[name] = outer
+}
+
 // Select chooses the tunnel for everything without a rule. Empty means direct.
 func (s *Setup) Select(name string) {
 	s.selected = name
@@ -43,7 +52,7 @@ func (s *Setup) paths() paths {
 	if s == nil {
 		return paths{}
 	}
-	return paths{configs: s.configs, selected: s.selected}
+	return paths{configs: s.configs, outers: s.outers, selected: s.selected}
 }
 
 // Explanation tells which way an address takes and why.
@@ -73,6 +82,7 @@ func (s *Setup) Explain(rules *Rules, address string) (*Explanation, error) {
 // paths knows where each tunnel can go.
 type paths struct {
 	configs  map[string]*wireguard.Config
+	outers   map[string]string // the tunnel that carries another one
 	selected string
 }
 
@@ -115,15 +125,28 @@ func (p paths) decide(rules *Rules, owner int, remote netip.Addr) path {
 	return p.byDefault(remote)
 }
 
-// decideDNS finds the way to a DNS server.
-func (p paths) decideDNS(rules *Rules, server netip.Addr) path {
+// names returns the tunnels with the selected one first.
+func (p paths) names() []string {
+	names := slices.Sorted(maps.Keys(p.configs))
+	if i := slices.Index(names, p.selected); i > 0 {
+		names = slices.Insert(slices.Delete(names, i, i+1), 0, p.selected)
+	}
+	return names
+}
+
+// decideDNS finds the way to a DNS server. If the configuration of a tunnel
+// names it for certain domains, only that tunnel will do.
+func (p paths) decideDNS(rules *Rules, tunnel string, server netip.Addr) path {
 	if found, ok := p.byRoute(rules, server); ok {
 		return found
+	}
+	if tunnel != "" {
+		return p.to(ActionTunnel+":"+tunnel, server)
 	}
 	// With Table = off, the servers in the configuration still belong to the
 	// other side of the tunnel.
 	if cfg := p.configs[p.selected]; cfg != nil && cfg.TableOff && cfg.Accepts(server) {
-		return path{route: RouteTunnel, tunnel: p.selected}
+		return p.through(p.selected)
 	}
 	return p.byDefault(server)
 }
@@ -164,7 +187,30 @@ func (p paths) to(target string, remote netip.Addr) path {
 	if !cfg.Accepts(remote) {
 		return blockedPath("the AllowedIPs of %s do not contain this address", name)
 	}
+	return p.through(name)
+}
+
+// through uses a tunnel, unless one of those that carry it is missing.
+func (p paths) through(name string) path {
+	if problem := p.problem(name); problem != "" {
+		return blockedPath("%s", problem)
+	}
 	return path{route: RouteTunnel, tunnel: name}
+}
+
+// problem tells why a tunnel cannot start, or returns nothing if it can.
+func (p paths) problem(name string) string {
+	seen := map[string]bool{name: true}
+	for inner, outer := name, p.outers[name]; outer != ""; inner, outer = outer, p.outers[outer] {
+		if p.configs[outer] == nil {
+			return fmt.Sprintf("%s connects through the tunnel %s, which does not exist", inner, outer)
+		}
+		if seen[outer] {
+			return fmt.Sprintf("%s connects through itself", outer)
+		}
+		seen[outer] = true
+	}
+	return ""
 }
 
 func (p paths) byDefault(remote netip.Addr) path {
@@ -174,7 +220,7 @@ func (p paths) byDefault(remote netip.Addr) path {
 	}
 	switch cfg.Route(remote) {
 	case wireguard.RouteTunnel:
-		return path{route: RouteTunnel, tunnel: p.selected}
+		return p.through(p.selected)
 	case wireguard.RouteBlock:
 		return blockedPath("the tunnel %s does not carry this protocol", p.selected)
 	}

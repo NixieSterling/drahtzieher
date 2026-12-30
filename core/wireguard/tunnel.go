@@ -3,6 +3,7 @@ package wireguard
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -39,25 +40,39 @@ type Status struct {
 	Waiting bool
 	// NotFound means the name of a server could not be looked up.
 	NotFound bool
+	// Refused means the outer tunnel does not accept the address of the server.
+	Refused bool
 }
 
 // Tunnel is a running WireGuard tunnel.
 type Tunnel struct {
-	cfg *Config
-	net *netDevice
-	dev *device.Device
+	cfg   *Config
+	outer *Outer // nil if the server is reached directly
+	net   *netDevice
+	dev   *device.Device
 
 	ctx              context.Context
 	cancel           context.CancelFunc
 	wake             chan struct{}
 	loop             sync.WaitGroup
 	silent, notFound atomic.Bool
+	refused          atomic.Bool
+	found            chan struct{} // closed once the address of a server is known
 }
 
 // Start sets up the tunnel. It does not wait for the servers: until they
 // answer, connections through the tunnel fail.
-func Start(cfg *Config) (*Tunnel, error) {
-	netDev, err := newNetDevice(cfg.Addresses, cfg.MTU)
+//
+// With outer, the servers are only contacted through that tunnel. It must be
+// closed after this one.
+func Start(cfg *Config, outer *Outer) (*Tunnel, error) {
+	mtu, transport := cfg.MTU, conn.Bind(nil)
+	if outer == nil {
+		transport = conn.NewDefaultBind()
+	} else {
+		mtu, transport = outer.mtuInside(cfg.MTU), &bind{outer: outer.Tunnel}
+	}
+	netDev, err := newNetDevice(cfg.Addresses, mtu)
 	if err != nil {
 		return nil, err
 	}
@@ -66,10 +81,12 @@ func Start(cfg *Config) (*Tunnel, error) {
 		Errorf:   func(format string, args ...any) { log.Printf("wireguard: "+format, args...) },
 	}
 	t := &Tunnel{
-		cfg:  cfg,
-		net:  netDev,
-		dev:  device.NewDevice(netDev, conn.NewDefaultBind(), logger),
-		wake: make(chan struct{}, 1),
+		cfg:   cfg,
+		outer: outer,
+		net:   netDev,
+		dev:   device.NewDevice(netDev, transport, logger),
+		wake:  make(chan struct{}, 1),
+		found: make(chan struct{}),
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	if err := t.dev.IpcSet(cfg.deviceSettings()); err != nil {
@@ -114,6 +131,15 @@ func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
+	// Data for a server without an address would make WireGuard try a handshake
+	// in vain, and it only tries again five seconds later.
+	select {
+	case <-t.found:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.ctx.Done():
+		return nil, net.ErrClosed
+	}
 	return t.net.dial(ctx, network, dst)
 }
 
@@ -136,7 +162,8 @@ func (t *Tunnel) Status() Status {
 		s.Received += p.Received
 	}
 	s.Waiting = s.LastHandshake.IsZero() || t.silent.Load() && time.Since(s.LastHandshake) > staleHandshake
-	s.NotFound = t.notFound.Load()
+	s.Refused = t.refused.Load()
+	s.NotFound = t.notFound.Load() && !s.Refused
 	return s
 }
 
@@ -155,6 +182,7 @@ func (t *Tunnel) followServers() {
 	defer ticker.Stop()
 	attempts := make([]int, len(t.cfg.Peers))
 	found := make([]bool, len(t.cfg.Peers))
+	announce := sync.OnceFunc(func() { close(t.found) })
 	sentBefore := make([]int64, len(t.cfg.Peers))
 	networkChanged := false
 	pause := minRetry
@@ -174,6 +202,7 @@ func (t *Tunnel) followServers() {
 			if !found[i] || silent || networkChanged {
 				if t.updateEndpoint(p, attempts[i]) {
 					found[i] = true
+					announce()
 					t.contact(p)
 				}
 				attempts[i]++
@@ -216,7 +245,8 @@ func (t *Tunnel) contact(p Peer) {
 }
 
 func (t *Tunnel) updateEndpoint(p Peer, attempt int) bool {
-	endpoint, err := resolve(t.ctx, p.Endpoint, attempt)
+	endpoint, err := t.resolve(p.Endpoint, attempt)
+	t.refused.Store(errors.Is(err, errNotAccepted))
 	if err != nil {
 		return false
 	}
@@ -225,7 +255,7 @@ func (t *Tunnel) updateEndpoint(p Peer, attempt int) bool {
 
 // resolve looks up a server. If it has several addresses, for example IPv4 and
 // IPv6, each attempt picks the next one.
-func resolve(ctx context.Context, endpoint string, attempt int) (netip.AddrPort, error) {
+func (t *Tunnel) resolve(endpoint string, attempt int) (netip.AddrPort, error) {
 	host, port, err := net.SplitHostPort(endpoint)
 	if err != nil {
 		return netip.AddrPort{}, err
@@ -234,9 +264,14 @@ func resolve(ctx context.Context, endpoint string, attempt int) (netip.AddrPort,
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	var addrs []netip.Addr
+	if t.outer != nil {
+		addrs, err = t.outer.lookup(ctx, host)
+	} else {
+		addrs, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
