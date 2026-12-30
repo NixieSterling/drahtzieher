@@ -8,8 +8,13 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface VpnState {
     data object Off : VpnState
 
-    /** [tunnel] is null if everything goes direct. */
-    data class On(val engine: Engine, val tunnel: String?) : VpnState
+    /**
+     * [tunnel] is null if everything goes direct.
+     *
+     * Deliberately not a data class: gomobile considers all engines equal, so the
+     * UI would keep showing the old one after switching tunnels.
+     */
+    class On(val engine: Engine, val tunnel: String?) : VpnState
 
     data class Failed(val reason: String) : VpnState
 

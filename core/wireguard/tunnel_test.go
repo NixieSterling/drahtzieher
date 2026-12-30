@@ -121,6 +121,20 @@ func TestTunnelCarriesTraffic(t *testing.T) {
 	check()
 }
 
+func TestContactsServerWithoutTraffic(t *testing.T) {
+	serverPrivate, serverPublic := newKey(t)
+	clientPrivate, clientPublic := newKey(t)
+	port, stop := startServer(t, serverPrivate, clientPublic)
+	defer stop()
+	tun := startTunnel(t, clientPrivate, serverPublic, fmt.Sprintf("127.0.0.1:%d", port))
+	defer tun.Close()
+	for deadline := time.Now().Add(5 * time.Second); tun.Status().Waiting; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no contact")
+		}
+	}
+}
+
 func TestSilentServerDoesNotLeak(t *testing.T) {
 	_, serverPublic := newKey(t)
 	clientPrivate, _ := newKey(t)
@@ -138,6 +152,18 @@ func TestSilentServerDoesNotLeak(t *testing.T) {
 	}
 	if s := tun.Status(); !s.LastHandshake.IsZero() || !s.Waiting {
 		t.Errorf("status = %+v", s)
+	}
+}
+
+func TestUnknownServerNameIsReported(t *testing.T) {
+	_, serverPublic := newKey(t)
+	clientPrivate, _ := newKey(t)
+	tun := startTunnel(t, clientPrivate, serverPublic, "server.invalid:51820")
+	defer tun.Close()
+	for deadline := time.Now().Add(10 * time.Second); !tun.Status().NotFound; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("not reported")
+		}
 	}
 }
 

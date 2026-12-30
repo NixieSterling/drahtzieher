@@ -11,13 +11,14 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/NixieSterling/drahtzieher/core/engine"
 	"github.com/NixieSterling/drahtzieher/core/outbound"
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -29,6 +30,9 @@ const (
 	DNSAddress = "198.18.53.2"
 	MTU        = 1500
 )
+
+// How long to wait for the first data before reporting a problem.
+const noDataAfter = 15 * time.Second
 
 // Version returns the version of the network core.
 func Version() string {
@@ -84,13 +88,18 @@ type TunnelStatus struct {
 	Received      int64
 	// Waiting means the server is not answering.
 	Waiting bool
+	// NotFound means the name of the server could not be looked up.
+	NotFound bool
+	// NoData means the server answers, but nothing comes back from behind it.
+	NoData bool
 }
 
 // Engine is a running network core.
 type Engine struct {
-	engine *engine.Engine
-	tunnel *wireguard.Tunnel // nil if everything goes direct
-	ownDNS bool              // the tunnel brings its own DNS servers
+	engine  *engine.Engine
+	tunnel  *wireguard.Tunnel // nil if everything goes direct
+	ownDNS  bool              // the tunnel brings its own DNS servers
+	started time.Time
 }
 
 // Start forwards the traffic of the VPN device with the given file descriptor.
@@ -106,7 +115,7 @@ func Start(fd int32, config string) (*Engine, error) {
 }
 
 func start(vpn io.ReadWriteCloser, config string) (*Engine, error) {
-	e := &Engine{}
+	e := &Engine{started: time.Now()}
 	var dialer engine.Dialer = outbound.Direct{}
 	var resolver engine.Resolver
 	if config != "" {
@@ -187,10 +196,12 @@ func (e *Engine) TunnelStatus() *TunnelStatus {
 		return nil
 	}
 	s := e.tunnel.Status()
-	status := &TunnelStatus{Sent: s.Sent, Received: s.Received, Waiting: s.Waiting}
+	status := &TunnelStatus{Sent: s.Sent, Received: s.Received, Waiting: s.Waiting, NotFound: s.NotFound}
 	if !s.LastHandshake.IsZero() {
 		status.LastHandshake = s.LastHandshake.Unix()
 	}
+	payload := e.engine.Stats()
+	status.NoData = !s.Waiting && time.Since(e.started) > noDataAfter && payload.Sent > 0 && payload.Received == 0
 	return status
 }
 

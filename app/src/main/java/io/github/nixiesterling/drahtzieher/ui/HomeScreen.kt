@@ -37,7 +37,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
-import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Stats
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelStatus
@@ -67,7 +66,7 @@ fun HomeScreen() {
     val notificationPermission = rememberLauncherForActivityResult(RequestPermission()) { start() }
 
     val on = state as? VpnState.On
-    val readings = on?.let { readings(it.engine) }
+    val readings = on?.let { readings(it) }
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -110,9 +109,9 @@ fun HomeScreen() {
 private class Readings(val stats: Stats, val tunnel: TunnelStatus?)
 
 @Composable
-private fun readings(engine: Engine): Readings {
-    fun read() = Readings(engine.stats(), engine.tunnelStatus())
-    val readings by key(engine) {
+private fun readings(state: VpnState.On): Readings {
+    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus())
+    val readings by key(state) {
         produceState(read()) {
             while (true) {
                 delay(1000)
@@ -127,7 +126,9 @@ private fun readings(engine: Engine): Readings {
 private fun statusText(state: VpnState, readings: Readings?, denied: Boolean): String = when (state) {
     is VpnState.On -> when {
         state.tunnel == null -> stringResource(R.string.status_direct)
+        readings?.tunnel?.notFound == true -> stringResource(R.string.status_not_found, state.tunnel)
         readings?.tunnel?.waiting == true -> stringResource(R.string.status_waiting, state.tunnel)
+        readings?.tunnel?.noData == true -> stringResource(R.string.status_no_data, state.tunnel)
         else -> stringResource(R.string.status_tunnel, state.tunnel)
     }
     is VpnState.Failed -> stringResource(R.string.status_failed, state.reason)

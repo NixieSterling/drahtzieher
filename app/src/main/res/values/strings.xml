@@ -8,6 +8,8 @@
     <string name="status_off">Off</string>
     <string name="status_direct">On – all traffic goes direct, without encryption</string>
     <string name="status_tunnel">On – connected through %1$s</string>
+    <string name="status_not_found">On – the server name of %1$s cannot be found. Its traffic is blocked.</string>
+    <string name="status_no_data">On – %1$s answers, but no data comes back. Check DNS and AllowedIPs in the configuration, and forwarding on the server.</string>
     <string name="status_waiting">On – no answer from %1$s. Its traffic is blocked until it responds.</string>
     <string name="status_failed">Could not start: %1$s</string>
     <string name="permission_denied">Android needs your permission to set up the VPN</string>
