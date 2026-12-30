@@ -3,7 +3,7 @@ package io.github.nixiesterling.drahtzieher.data
 import android.content.Context
 import androidx.core.content.edit
 
-/** Sends [networks], separated by commas, to [target], which is an action of the core. */
+/** Sends [networks] and domains, separated by commas, to [target], which is an action of the core. */
 data class Route(
     val id: Long,
     val name: String,

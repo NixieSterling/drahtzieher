@@ -6,12 +6,8 @@ traffic inspection and rule-based routing.
 The name is German for "wire puller": someone who pulls the strings behind the scenes.
 
 **Status:** The app sends the traffic of the phone through WireGuard tunnels, directly or
-nowhere, with rules by app and network. Profiles can change with the Wi-Fi. A live view shows all connections, and packets can be
+nowhere, with rules by app, network and domain. Profiles can change with the Wi-Fi. A live view shows all connections, and packets can be
 recorded for Wireshark.
-
-## Planned
-
-- Rules by domain
 
 ## Technology
 
