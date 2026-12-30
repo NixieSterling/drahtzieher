@@ -71,7 +71,7 @@ func TestConnectionsShowOwnerNameAndResult(t *testing.T) {
 			}
 			return 10001
 		},
-		Decide: func(int, netip.Addr) (Dialer, string) { return far, "direct" },
+		Decide: func(int, netip.Addr, string) (Dialer, string) { return far, "direct" },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestRulesDecidePerAppAndApplyToOpenConnections(t *testing.T) {
 			time.Sleep(20 * time.Millisecond) // the decision has to wait for this
 			return owner[protocol]
 		},
-		Decide: func(owner int, _ netip.Addr) (Dialer, string) {
+		Decide: func(owner int, _ netip.Addr, _ string) (Dialer, string) {
 			if owner == 10001 && blocked.Load() {
 				return internet{}, "blocked"
 			}

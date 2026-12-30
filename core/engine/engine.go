@@ -57,9 +57,13 @@ type Config struct {
 	// Owner returns the UID of the app that opened a connection from local to
 	// remote, or UnknownOwner. It may be nil and may be slow.
 	Owner func(protocol string, local, remote netip.AddrPort) int
-	// Decide picks the way for a connection of the app owner to remote. The name
-	// is for display. Call Reconsider when it starts to decide differently.
-	Decide func(owner int, remote netip.Addr) (way Dialer, name string)
+	// Decide picks the way for a connection of the app owner to remote. The domain
+	// is empty if it is unknown. The name is for display and tells ways apart.
+	// Call Reconsider when it starts to decide differently.
+	Decide func(owner int, remote netip.Addr, domain string) (way Dialer, name string)
+	// UsesDomains reports whether Decide currently looks at the domain. If it may,
+	// the engine takes more trouble to find it out. It may be nil.
+	UsesDomains func() bool
 }
 
 // Resolver names the DNS servers that answer queries, and the way to them.
@@ -254,16 +258,16 @@ func (e *Engine) endIfRerouted(entry *entry) {
 	if hangUp == nil || c.Remote.Addr() == e.cfg.VirtualDNS {
 		return
 	}
-	if _, name := e.decide(c.Owner, c.Remote.Addr()); name != c.Route {
+	if _, name := e.decide(c.Owner, c.Remote.Addr(), c.Domain); name != c.Route {
 		hangUp()
 	}
 }
 
-func (e *Engine) decide(owner int, remote netip.Addr) (Dialer, string) {
+func (e *Engine) decide(owner int, remote netip.Addr, domain string) (Dialer, string) {
 	if e.cfg.Decide == nil {
 		return e.cfg.Dialer, ""
 	}
-	return e.cfg.Decide(owner, remote)
+	return e.cfg.Decide(owner, remote, domain)
 }
 
 // DNSStats returns the current DNS counters.

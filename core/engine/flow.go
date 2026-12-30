@@ -64,7 +64,15 @@ func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
 func (e *Engine) dial(entry *entry, network string, dst netip.AddrPort) (net.Conn, error) {
 	entry.awaitOwner()
 	c, _ := entry.snapshot()
-	way, name := e.decide(c.Owner, dst.Addr())
+	if e.usesDomains() {
+		switch names := e.log.namesOf(dst.Addr()); {
+		case network == "tcp" && namedPort(dst) && e.ambiguous(c, names):
+			return nil, errNameNeeded
+		case network == "udp" && dst.Port() == 443 && (len(names) == 0 || e.ambiguous(c, names)):
+			return nil, errUseTCP
+		}
+	}
+	way, name := e.decide(c.Owner, dst.Addr(), c.Domain)
 	entry.setRoute(name)
 	return way.DialContext(e.ctx, network, dst.String())
 }
@@ -76,7 +84,7 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	// Connect outside first. If that fails, the app gets an honest refusal
 	// instead of a connection that breaks right away.
 	remote, err := e.dialTCP(entry, dst)
-	if err != nil {
+	if err != nil && err != errNameNeeded {
 		entry.failed(err)
 		r.Complete(true)
 		return
@@ -86,13 +94,26 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	if tcpErr != nil {
 		entry.failed(errors.New(tcpErr.String()))
 		r.Complete(true)
-		remote.Close()
+		if remote != nil {
+			remote.Close()
+		}
 		return
 	}
 	r.Complete(false)
 	ep.SocketOptions().SetKeepAlive(true)
 
-	e.relay(entry, gonet.NewTCPConn(&wq, ep), remote, 0)
+	var local net.Conn = gonet.NewTCPConn(&wq, ep)
+	if dst.Addr() != e.cfg.VirtualDNS && namedPort(dst) && e.usesDomains() {
+		if local, remote, err = e.redialByName(entry, local, remote, dst); err != nil {
+			if errors.Is(err, io.EOF) { // apps open spare connections and never use them
+				entry.ended()
+			} else {
+				entry.failed(err)
+			}
+			return
+		}
+	}
+	e.relay(entry, local, remote, 0)
 }
 
 func (e *Engine) dialTCP(entry *entry, dst netip.AddrPort) (net.Conn, error) {

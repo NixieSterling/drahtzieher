@@ -63,19 +63,23 @@ func (r *Rules) SetApp(uid int32, action string) error {
 	return nil
 }
 
-// AddRoute sends networks, separated by commas, to a target: ActionDirect,
-// ActionBlock or a tunnel. More specific networks win, and routes win against
-// the rules of apps. For the same network, the first route counts.
-func (r *Rules) AddRoute(networks, target string) error {
+// AddRoute sends networks and domains, separated by commas, to a target:
+// ActionDirect, ActionBlock or a tunnel. Domains win against networks, more
+// specific ones against others, and routes against the rules of apps. For the
+// same network or domain, the first route counts.
+func (r *Rules) AddRoute(destinations, target string) error {
 	if !knownTarget(target) {
 		return errUnknownAction
 	}
-	list, bad := routing.ParseList(networks)
-	if len(bad) > 0 {
-		return bad[0].Err
+	list := routing.ParseList(destinations)
+	if len(list.Bad) > 0 {
+		return list.Bad[0].Err
 	}
-	for _, network := range list {
+	for _, network := range list.Networks {
 		r.routes.Add(network, target)
+	}
+	for _, domain := range list.Domains {
+		r.routes.AddDomain(domain, target)
 	}
 	return nil
 }
@@ -132,8 +136,8 @@ func (b blocked) DialContext(context.Context, string, string) (net.Conn, error) 
 	return nil, errors.New(string(b))
 }
 
-func (e *Engine) decide(owner int, remote netip.Addr) (engine.Dialer, string) {
-	return e.dialer(e.paths.decide(e.rules.Load(), owner, remote))
+func (e *Engine) decide(owner int, remote netip.Addr, domain string) (engine.Dialer, string) {
+	return e.dialer(e.paths.decide(e.rules.Load(), owner, remote, domain))
 }
 
 // dialer turns a decision into action. The name tells tunnels apart, so that

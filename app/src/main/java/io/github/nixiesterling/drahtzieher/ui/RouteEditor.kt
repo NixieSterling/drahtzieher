@@ -48,7 +48,7 @@ import io.github.nixiesterling.drahtzieher.data.tunnelTarget
 private const val PRIVATE_NETWORKS = "10.0.0.0/8\n172.16.0.0/12\n192.168.0.0/16\nfc00::/7"
 private const val MAX_LIST_SIZE = 1024 * 1024
 
-/** Edits one route on the whole screen. Its networks can be typed, pasted, loaded or tapped. */
+/** Edits one route on the whole screen. Its networks and domains can be typed, pasted, loaded or tapped. */
 @Composable
 internal fun RouteEditor(
     route: Route,
@@ -63,7 +63,7 @@ internal fun RouteEditor(
     var text by remember { mutableStateOf(route.networks.replace(",", "\n")) }
     var target by remember { mutableStateOf(route.target) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val parsed = remember(text) { Mobile.parseNetworks(text) }
+    val parsed = remember(text) { Mobile.parseDestinations(text) }
 
     fun append(networks: String) {
         text = (text.trimEnd() + "\n" + networks).trim()
@@ -116,8 +116,13 @@ internal fun RouteEditor(
                     maxLines = 8,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
                 )
-                if (parsed.count == 1L && parsed.badCount == 0L) Sizes(parsed.networks) { text = it }
-                Text(stringResource(R.string.route_address_hint), style = MaterialTheme.typography.bodySmall)
+                if (parsed.count == 1L && parsed.badCount == 0L) {
+                    if (parsed.domains == 0L) Sizes(parsed.list) { text = it } else Parents(parsed.list) { text = it }
+                }
+                if (parsed.domains > 0) {
+                    Text(stringResource(R.string.route_domain_hint), style = MaterialTheme.typography.bodySmall)
+                }
+                if (parsed.count > parsed.domains) Text(stringResource(R.string.route_address_hint), style = MaterialTheme.typography.bodySmall)
 
                 Text(stringResource(R.string.route_presets), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,7 +134,7 @@ internal fun RouteEditor(
                     }
                     for (tunnel in tunnels) {
                         // Whole-internet tunnels have nothing useful to offer here.
-                        val networks = tunnel.info?.routes?.let { Mobile.parseNetworks(it).networks }.orEmpty()
+                        val networks = tunnel.info?.routes?.let { Mobile.parseDestinations(it).list }.orEmpty()
                         if (networks.isNotEmpty() && tunnel.info?.full == false) {
                             Preset(stringResource(R.string.preset_tunnel, tunnel.name)) { append(networks.replace(",", "\n")) }
                         }
@@ -163,7 +168,7 @@ internal fun RouteEditor(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = parsed.count > 0 && parsed.badCount == 0L,
-                        onClick = { onSave(route.copy(name = name.trim(), networks = parsed.networks, target = target)) },
+                        onClick = { onSave(route.copy(name = name.trim(), networks = parsed.list, target = target)) },
                     ) { Text(stringResource(R.string.save)) }
                     TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
                     if (route.id != 0L) {
@@ -190,6 +195,20 @@ private fun Sizes(network: String, onResize: (String) -> Unit) {
         }
     }
 }
+
+/** Offers the domains above, because "cdn.www.example.com" rarely is all that is meant. */
+@Composable
+private fun Parents(domain: String, onSelect: (String) -> Unit) {
+    val parents = parentDomains(domain)
+    if (parents.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (parent in parents) Preset(parent) { onSelect(parent) }
+    }
+}
+
+/** All domains above [domain], except the top level. */
+internal fun parentDomains(domain: String): List<String> =
+    generateSequence(domain) { it.substringAfter('.', "") }.drop(1).takeWhile { '.' in it }.toList()
 
 @Composable
 private fun Preset(text: String, onClick: () -> Unit) = AssistChip(onClick = onClick, label = { Text(text) })

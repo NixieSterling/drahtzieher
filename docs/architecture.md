@@ -17,7 +17,7 @@ Inside the core:
 | `engine` | Accepts packets, turns them into connections and forwards them |
 | `outbound` | Direct connections to the network |
 | `wireguard` | Reads configurations and sends connections through a tunnel |
-| `routing` | Reads networks and finds the most specific route |
+| `routing` | Reads networks and domains and finds the most specific route |
 | `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
@@ -81,9 +81,10 @@ second gVisor network stack that turns connections back into packets.
 `core/mobile/paths.go` decides for every new connection. The first match wins:
 
 1. Blocked protocol (IPv4 or IPv6)
-2. The routing table: the most specific network that contains the destination
-3. The rule for the app: a tunnel, direct or block
-4. The choice for all other apps, by default the selected tunnel or direct
+2. The routing table: the most specific domain that contains the name of the server
+3. The routing table: the most specific network that contains the address
+4. The rule for the app: a tunnel, direct or block
+5. The choice for all other apps, by default the selected tunnel or direct
 
 - **Changes apply immediately:** Open connections that would now take another way are ended.
 - **Routes win against apps:** A route even lets a blocked app through. That is why a route
@@ -92,10 +93,33 @@ second gVisor network stack that turns connections back into packets.
   use, and those that carry them.
 - **No fallback:** If a rule names a tunnel that is missing, does not answer or does not
   accept the address, the connection is blocked. It never goes direct instead.
-- **Unknown apps:** If Android cannot tell who owns a connection, step 4 applies.
+- **Unknown apps:** If Android cannot tell who owns a connection, step 5 applies.
+- **Domains:** Apps connect to addresses, so the engine remembers which names DNS has given
+  them. On the ports 80 and 443, it also waits for the name in the first data. If that leads
+  another way, it connects again before any data leaves the phone.
+- **Shared addresses:** Many names can have the same address. If they lead different ways, or
+  the name is unknown, QUIC on port 443 is refused, and apps fall back to TCP.
+- **Limits of domains:** Encrypted server names (ECH) are only known if the app uses the DNS of the
+  phone. The first attempt may reach the address over the wrong way, but without any data.
+  QUIC only has the names from DNS to go by. If an app uses an old DNS answer the engine has not
+  seen, and another name is known for the same address, QUIC can take the way of that name.
 - **DNS:** Rules do not cover name lookups, so even blocked apps can look up names. If IPv4
   or IPv6 is blocked, DNS answers contain no such addresses. The app's own connections to
   DNS and WireGuard servers are not affected.
+
+## Profiles
+
+A profile is a set of settings: selected tunnel, routes, app rules, blocked protocols and
+DNS servers. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
+
+- **Automatic:** `PlaceWatcher` follows the current network. Known Wi-Fis, other Wi-Fis and
+  mobile data can each have a profile. Changing it replaces the core without a gap.
+- **Location permission:** Android only reveals the name of the Wi-Fi with this permission,
+  "all the time", because the service also runs without the app on the screen. If the name
+  is hidden, the Wi-Fi counts as "other".
+- **Limits:** The name of a Wi-Fi proves nothing, because anyone can use the same one. When
+  the network changes, a few packets may still follow the old profile.
+- **Deleted tunnels:** Profiles that had selected the tunnel are blocked, not direct.
 
 ## Live view
 

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -109,7 +110,7 @@ private fun Connections(state: VpnState.On, filter: (LiveConnection) -> Boolean)
     var all by remember { mutableStateOf(emptyList<LiveConnection>()) }
     var expanded by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    var routing by remember { mutableStateOf<LiveConnection?>(null) }
+    var routing by remember { mutableStateOf<Pair<LiveConnection, String>?>(null) }
     var ruling by remember { mutableStateOf<LiveConnection?>(null) }
 
     LaunchedEffect(state) {
@@ -130,7 +131,7 @@ private fun Connections(state: VpnState.On, filter: (LiveConnection) -> Boolean)
             Item(
                 connection = connection,
                 expanded = expanded == connection.id,
-                onRoute = { routing = connection },
+                onRoute = { routing = connection to it },
                 onAppRule = { ruling = connection },
                 onClick = { expanded = if (expanded == connection.id) null else connection.id },
             )
@@ -138,15 +139,15 @@ private fun Connections(state: VpnState.On, filter: (LiveConnection) -> Boolean)
         }
     }
 
-    routing?.let { connection -> RouteFor(connection) { routing = null } }
+    routing?.let { (connection, destination) -> RouteFor(connection, destination) { routing = null } }
     ruling?.let { connection ->
         AppRuleDialog(connection.uid, appName(connection), connection.app.packages) { ruling = null }
     }
 }
 
-/** Opens the editor with a route for the address of [connection]. */
+/** Opens the editor with a route for the [destination] of [connection], which is its address or domain. */
 @Composable
-private fun RouteFor(connection: LiveConnection, onClose: () -> Unit) {
+private fun RouteFor(connection: LiveConnection, destination: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val store = remember { RouteStore(context) }
     // Reading the tunnels takes a moment because of the encryption.
@@ -155,7 +156,8 @@ private fun RouteFor(connection: LiveConnection, onClose: () -> Unit) {
     }
     val route = remember {
         val target = if (connection.tunnel.isEmpty()) Mobile.ActionDirect else tunnelTarget(connection.tunnel)
-        store.routes.find { it.networks == connection.ip } ?: Route(0, connection.domain.take(40), connection.ip, target)
+        store.routes.find { it.networks == destination }
+            ?: Route(0, if (destination == connection.ip) connection.domain.take(40) else "", destination, target)
     }
 
     fun changed() {
@@ -181,7 +183,7 @@ private fun RouteFor(connection: LiveConnection, onClose: () -> Unit) {
 private fun Item(
     connection: LiveConnection,
     expanded: Boolean,
-    onRoute: () -> Unit,
+    onRoute: (destination: String) -> Unit,
     onAppRule: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -216,8 +218,13 @@ private fun Item(
         }
         if (expanded) {
             Details(connection)
-            Row(Modifier.padding(start = 36.dp)) {
-                if (!connection.isDns) TextButton(onClick = onRoute) { Text(stringResource(R.string.live_add_route)) }
+            FlowRow(Modifier.padding(start = 36.dp)) {
+                if (connection.domain.isNotEmpty()) {
+                    TextButton(onClick = { onRoute(connection.domain) }) { Text(stringResource(R.string.live_domain_route)) }
+                }
+                if (!connection.isDns) {
+                    TextButton(onClick = { onRoute(connection.ip) }) { Text(stringResource(R.string.live_address_route)) }
+                }
                 if (connection.app.packages.isNotEmpty()) {
                     TextButton(onClick = onAppRule) { Text(stringResource(R.string.live_app_rule)) }
                 }
