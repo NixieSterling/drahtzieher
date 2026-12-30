@@ -21,8 +21,8 @@ android {
         // grants another permission. That would break them for every app behind the VPN.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.13.0"
+        versionCode = 15
+        versionName = "0.14.0"
     }
 
     signingConfigs {

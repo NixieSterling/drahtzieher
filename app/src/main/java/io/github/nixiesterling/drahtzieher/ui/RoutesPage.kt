@@ -56,7 +56,7 @@ private class RoutingData(
     val rules: Rules,
 )
 
-/** The routing table: which networks and domains go through which tunnel. */
+/** The routing table: which networks go through which tunnel. */
 @Composable
 internal fun RoutesPage() {
     val context = LocalContext.current
@@ -155,7 +155,7 @@ internal fun RoutesPage() {
     }
 }
 
-/** Answers where an address or domain goes, so nobody has to work it out from the table. */
+/** Answers where an address goes, so nobody has to work it out from the table. */
 @Composable
 private fun AddressCheck(setup: Setup, rules: Rules) {
     var address by rememberSaveable { mutableStateOf("") }
@@ -178,14 +178,13 @@ private fun AddressCheck(setup: Setup, rules: Rules) {
 
 @Composable
 private fun explain(result: Explanation): String {
-    if (result.route.isEmpty()) return stringResource(R.string.check_no_domain)
     val way = when (result.route) {
         Mobile.RouteTunnel -> stringResource(R.string.check_tunnel, result.tunnel)
         Mobile.RouteDirect -> stringResource(R.string.check_direct)
         else -> stringResource(R.string.check_blocked, result.reason)
     }
-    return if (result.rule.isEmpty()) stringResource(R.string.check_by_default, way)
-    else stringResource(R.string.check_by_route, way, result.rule)
+    return if (result.network.isEmpty()) stringResource(R.string.check_by_default, way)
+    else stringResource(R.string.check_by_route, way, result.network)
 }
 
 @Composable
@@ -221,9 +220,6 @@ private fun RouteRow(
         } else if (route.enabled && missing.isNotEmpty() && tunnelName != null) {
             Warning(stringResource(R.string.route_not_allowed, tunnelName))
             TextButton(onClick = { onAllow(tunnelName, missing) }) { Text(stringResource(R.string.route_allow)) }
-        }
-        if (route.enabled && tunnelName != null && remember(route, tunnel) { tunnel?.info?.limitsDomains(route.networks) == true }) {
-            Warning(stringResource(R.string.route_limits_domains, tunnelName))
         }
     }
 }

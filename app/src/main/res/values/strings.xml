@@ -99,26 +99,23 @@
     <string name="routing_title">Routing</string>
     <string name="routing_networks">Networks</string>
     <string name="routing_apps">Apps</string>
-    <string name="routes_hint">Routes send networks and domains through a tunnel, direct or nowhere. Domains come first, then the most specific network. Both win against the rules of apps, even blocked ones.</string>
+    <string name="routes_hint">Routes send networks through a tunnel, direct or nowhere. The most specific one wins, also against the rules of apps, even blocked ones.</string>
     <string name="routes_add">Add route</string>
     <string name="routes_rest">Everything else</string>
     <string name="routes_rest_detail">Rules of apps first, then: %1$s</string>
-    <string name="check_label">Where does this address or domain go?</string>
-    <string name="check_invalid">Not an IP address or domain</string>
+    <string name="check_label">Where does this IP address go?</string>
+    <string name="check_invalid">Not an IP address</string>
     <string name="check_tunnel">Through %1$s</string>
     <string name="check_direct">Direct</string>
     <string name="check_blocked">Blocked: %1$s</string>
     <string name="check_by_default">%1$s. No route applies, so apps can have their own rule.</string>
     <string name="check_by_route">%1$s, because of the route %2$s</string>
-    <string name="check_no_domain">No route for this domain, so the IP address and the rules of apps decide.</string>
     <string name="new_route">New route</string>
     <string name="edit_route">Edit route</string>
-    <string name="route_networks">IP addresses, networks or domains</string>
-    <string name="route_networks_example">192.168.1.0/24 or example.com</string>
+    <string name="route_networks">IP addresses or networks</string>
+    <string name="route_networks_example">192.168.1.0/24</string>
     <string name="route_networks_hint">Type or paste one or many</string>
-    <string name="route_address_hint">Large services change their addresses often. A domain or a rule for the app is more reliable then.</string>
-    <string name="route_domain_hint">Includes everything below, such as www. Apps that hide the name of the server cannot be recognized. DNS queries keep their usual way.</string>
-    <string name="route_limits_domains">Only works for servers that AllowedIPs of %1$s contain. The others are blocked. To allow all without sending everything there, use 0.0.0.0/0 together with Table = off.</string>
+    <string name="route_address_hint">Large services change their addresses often. A rule for the app is more reliable then.</string>
     <string name="route_presets">Fill in</string>
     <string name="route_target">Send to</string>
     <string name="route_name">Name (optional)</string>
@@ -134,8 +131,8 @@
     <string name="size_device">One device</string>
     <string name="size_network">Network /%1$d</string>
     <plurals name="networks">
-        <item quantity="one">%1$d entry</item>
-        <item quantity="other">%1$d entries</item>
+        <item quantity="one">%1$d network</item>
+        <item quantity="other">%1$d networks</item>
     </plurals>
     <string name="other_tunnel">Tunnel %1$s</string>
     <string name="tunnel_connected">connected</string>
@@ -178,8 +175,7 @@
     <string name="live_port">Port</string>
     <string name="live_route">Route</string>
     <string name="live_route_direct">direct</string>
-    <string name="live_domain_route">Route domain…</string>
-    <string name="live_address_route">Route IP…</string>
+    <string name="live_add_route">Route…</string>
     <string name="live_app_rule">App rule…</string>
     <string name="live_started">Started</string>
     <string name="live_duration">Duration</string>

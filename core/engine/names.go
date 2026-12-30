@@ -98,10 +98,6 @@ func answerAddrs(answer []byte) []netip.Addr {
 	}
 }
 
-// encryptedName is what apps send in place of the real name if a site at
-// Cloudflare supports encrypted names.
-const encryptedName = "cloudflare-ech.com"
-
 // Large enough for a TLS ClientHello with post-quantum keys.
 const maxSniff = 16 * 1024
 
@@ -210,9 +206,6 @@ func tlsServerName(data []byte) (string, bool) {
 		var name cryptobyte.String
 		if !body.ReadUint16LengthPrefixed(&names) || !names.ReadUint8(&nameType) || nameType != 0 ||
 			!names.ReadUint16LengthPrefixed(&name) {
-			return "", false
-		}
-		if string(name) == encryptedName {
 			return "", false
 		}
 		return cleanName(string(name)), false

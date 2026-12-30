@@ -12,9 +12,6 @@ import (
 // maxConnections limits the memory of the log. The oldest entries go first.
 const maxConnections = 1000
 
-// maxNames limits how many names are remembered for an address.
-const maxNames = 16
-
 // UnknownOwner means Android could not tell which app opened a connection.
 const UnknownOwner = -1
 
@@ -56,12 +53,12 @@ type entry struct {
 type connectionLog struct {
 	mu      sync.Mutex
 	nextID  int64
-	entries []*entry                // oldest first
-	names   map[netip.Addr][]string // the latest first
+	entries []*entry // oldest first
+	names   map[netip.Addr]string
 }
 
 func newConnectionLog() *connectionLog {
-	return &connectionLog{names: map[netip.Addr][]string{}}
+	return &connectionLog{names: map[netip.Addr]string{}}
 }
 
 func (l *connectionLog) add(protocol string, remote netip.AddrPort) *entry {
@@ -72,11 +69,9 @@ func (l *connectionLog) add(protocol string, remote netip.AddrPort) *entry {
 	}
 	l.nextID++
 	e := &entry{log: l, owned: make(chan struct{}), info: Connection{
-		ID: l.nextID, Protocol: protocol, Owner: UnknownOwner, Remote: remote, Started: time.Now(),
+		ID: l.nextID, Protocol: protocol, Owner: UnknownOwner, Domain: l.names[remote.Addr()],
+		Remote: remote, Started: time.Now(),
 	}}
-	if names := l.names[remote.Addr()]; len(names) > 0 {
-		e.info.Domain = names[0]
-	}
 	l.entries = append(l.entries, e)
 	return e
 }
@@ -137,23 +132,8 @@ func (l *connectionLog) learnNames(name string, addrs []netip.Addr) {
 		clear(l.names)
 	}
 	for _, addr := range addrs {
-		// Always a new slice, because namesOf hands them out.
-		names := []string{name}
-		for _, old := range l.names[addr] {
-			if old != name && len(names) < maxNames {
-				names = append(names, old)
-			}
-		}
-		l.names[addr] = names
+		l.names[addr] = name
 	}
-}
-
-// namesOf returns the names that led to addr, the latest first. Large providers
-// serve many names from the same address.
-func (l *connectionLog) namesOf(addr netip.Addr) []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.names[addr]
 }
 
 func (e *entry) update(change func(*Connection)) {
@@ -181,7 +161,7 @@ func (e *entry) ended() {
 }
 
 func (e *entry) failed(err error) {
-	e.update(func(c *Connection) { c.State, c.Err, c.Ended, e.hangUp = Failed, reason(err), time.Now(), nil })
+	e.update(func(c *Connection) { c.State, c.Err, c.Ended = Failed, reason(err), time.Now() })
 }
 
 // awaitOwner waits for the owner. The rules need it, and Android only knows it

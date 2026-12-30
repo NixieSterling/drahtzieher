@@ -3,7 +3,7 @@ package io.github.nixiesterling.drahtzieher.data
 import android.content.Context
 import androidx.core.content.edit
 
-/** Sends [networks] and domains, separated by commas, to [target], which is an action of the core. */
+/** Sends [networks], separated by commas, to [target], which is an action of the core. */
 data class Route(
     val id: Long,
     val name: String,
@@ -61,5 +61,8 @@ internal fun decodeRoutes(text: String): List<Route> = text.lines().mapNotNull {
     val fields = line.split('\t')
     val id = fields[0].toLongOrNull()
     if (id == null || fields.size != 5) return@mapNotNull null
-    Route(id = id, enabled = fields[1] == "1", target = fields[2], networks = fields[3], name = fields[4])
+    // Version 0.13 also stored domains, which the core does not accept.
+    val networks = fields[3].split(',').filterNot { ':' !in it && it.any(Char::isLetter) }.joinToString(",")
+    if (networks.isEmpty()) return@mapNotNull null
+    Route(id = id, enabled = fields[1] == "1", target = fields[2], networks = networks, name = fields[4])
 }

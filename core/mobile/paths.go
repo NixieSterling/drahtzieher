@@ -55,30 +55,28 @@ func (s *Setup) paths() paths {
 	return paths{configs: s.configs, outers: s.outers, selected: s.selected}
 }
 
-// Explanation tells which way an address or domain takes and why.
+// Explanation tells which way an address takes and why.
 type Explanation struct {
-	// Route is RouteDirect, RouteTunnel or RouteBlocked. It is empty for a domain
-	// without a route, because then its addresses decide.
-	Route  string
+	Route  string // RouteDirect, RouteTunnel or RouteBlocked
 	Tunnel string // the name of the tunnel for RouteTunnel
-	// Rule is the network or domain of the route that decided. If it is empty, the rules for apps can
+	// Network is the route that decided. If it is empty, the rules for apps can
 	// still change the result.
-	Rule   string
-	Reason string // for RouteBlocked
+	Network string
+	Reason  string // for RouteBlocked
 }
 
-// Explain tells which way an app without its own rule reaches an IP address or
-// a domain.
-func (s *Setup) Explain(rules *Rules, destination string) (*Explanation, error) {
-	var p path
-	if addr, err := netip.ParseAddr(destination); err == nil {
-		p = s.paths().decide(rules.copy(), -1, addr.Unmap(), "")
-	} else if domain, err := routing.ParseDomain(destination); err == nil {
-		p, _ = s.paths().byDomain(rules.copy(), domain, netip.Addr{})
-	} else {
-		return nil, errors.New("not an IP address or domain")
+// Explain tells which way an app without its own rule reaches address.
+func (s *Setup) Explain(rules *Rules, address string) (*Explanation, error) {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return nil, errors.New("not an IP address")
 	}
-	return &Explanation{Route: p.route, Tunnel: p.tunnel, Rule: p.rule, Reason: p.reason}, nil
+	p := s.paths().decide(rules.copy(), -1, addr.Unmap())
+	explanation := &Explanation{Route: p.route, Tunnel: p.tunnel, Reason: p.reason}
+	if p.network.IsValid() {
+		explanation.Network = p.network.String()
+	}
+	return explanation, nil
 }
 
 // paths knows where each tunnel can go.
@@ -90,28 +88,24 @@ type paths struct {
 
 // path is the way a connection takes.
 type path struct {
-	route  string
-	tunnel string
-	rule   string // the network or domain of the route that decided, if any
-	reason string // why it is blocked
+	route   string
+	tunnel  string
+	network netip.Prefix // the route that decided, if any
+	reason  string       // why it is blocked
 }
 
 func blockedPath(format string, args ...any) path {
 	return path{route: RouteBlocked, reason: fmt.Sprintf(format, args...)}
 }
 
-// decide applies the rules. The first match wins: blocked protocols, routes
-// for domains, routes for networks, rules for apps, and finally the selected
-// tunnel. The domain is empty if it is unknown.
-func (p paths) decide(rules *Rules, owner int, remote netip.Addr, domain string) path {
+// decide applies the rules. The first match wins: blocked protocols, routes,
+// rules for apps, and finally the selected tunnel.
+func (p paths) decide(rules *Rules, owner int, remote netip.Addr) path {
 	switch {
 	case remote.Is4() && rules.BlockIPv4:
 		return blockedPath("IPv4 is blocked")
 	case remote.Is6() && rules.BlockIPv6:
 		return blockedPath("IPv6 is blocked")
-	}
-	if found, ok := p.byDomain(rules, domain, remote); ok {
-		return found
 	}
 	if found, ok := p.byRoute(rules, remote); ok {
 		return found
@@ -166,22 +160,7 @@ func (p paths) byRoute(rules *Rules, remote netip.Addr) (path, bool) {
 	if target == ActionBlock {
 		found = blockedPath("the route %s blocks this address", network)
 	}
-	found.rule = network.String()
-	return found, true
-}
-
-// byDomain follows the route for a domain. If remote is not valid, it does not
-// check whether the tunnel accepts it.
-func (p paths) byDomain(rules *Rules, name string, remote netip.Addr) (path, bool) {
-	domain, target, ok := rules.routes.LookupDomain(name)
-	if !ok {
-		return path{}, false
-	}
-	found := p.to(target, remote)
-	if target == ActionBlock {
-		found = blockedPath("the route %s blocks this name", domain)
-	}
-	found.rule = domain
+	found.network = network
 	return found, true
 }
 
@@ -205,7 +184,7 @@ func (p paths) to(target string, remote netip.Addr) path {
 	if cfg == nil {
 		return blockedPath("only allowed through the tunnel %s, which does not exist", name)
 	}
-	if remote.IsValid() && !cfg.Accepts(remote) {
+	if !cfg.Accepts(remote) {
 		return blockedPath("the AllowedIPs of %s do not contain this address", name)
 	}
 	return p.through(name)
@@ -257,7 +236,7 @@ func (p paths) byDefault(remote netip.Addr) path {
 }
 
 // Accepts reports whether AllowedIPs contain all networks in a list separated
-// by commas. Domains do not matter.
+// by commas.
 func (t *TunnelInfo) Accepts(networks string) bool {
 	return t.Missing(networks) == ""
 }
@@ -265,25 +244,21 @@ func (t *TunnelInfo) Accepts(networks string) bool {
 // Missing returns the networks that AllowedIPs do not contain, separated by
 // commas.
 func (t *TunnelInfo) Missing(networks string) string {
-	var missing routing.List
-	for _, network := range routing.ParseList(networks).Networks {
+	list, _ := routing.ParseList(networks)
+	missing := list[:0]
+	for _, network := range list {
 		if !t.cfg.AcceptsNetwork(network) {
-			missing.Networks = append(missing.Networks, network)
+			missing = append(missing, network)
 		}
 	}
-	return missing.String()
-}
-
-// LimitsDomains reports whether a list contains domains, but AllowedIPs do not
-// contain all of IPv4. Domains can have any address, so some may be blocked.
-func (t *TunnelInfo) LimitsDomains(destinations string) bool {
-	return len(routing.ParseList(destinations).Domains) > 0 && !t.Accepts("0.0.0.0/1,128.0.0.0/1")
+	return joinNetworks(missing)
 }
 
 // AllowNetworks adds networks, separated by commas, to AllowedIPs in a
 // WireGuard configuration.
 func AllowNetworks(config, networks string) (string, error) {
-	for _, network := range routing.ParseList(networks).Networks {
+	list, _ := routing.ParseList(networks)
+	for _, network := range list {
 		var err error
 		if config, err = wireguard.AllowNetwork(config, network); err != nil {
 			return "", err
@@ -292,26 +267,24 @@ func AllowNetworks(config, networks string) (string, error) {
 	return config, nil
 }
 
-// Destinations is the result of reading networks and domains typed or pasted by
-// the user.
-type Destinations struct {
-	List     string // separated by commas
+// NetworkList is the result of reading networks typed or pasted by the user.
+type NetworkList struct {
+	Networks string // separated by commas
 	Count    int
-	Domains  int // how many of them are domains
 	BadCount int
 	// FirstBad describes the first part that could not be read.
 	FirstBad string
 }
 
-// ParseDestinations reads a list of IP addresses, networks and domains.
-func ParseDestinations(text string) *Destinations {
-	list := routing.ParseList(text)
-	result := &Destinations{List: list.String(), Count: list.Len(), Domains: len(list.Domains), BadCount: len(list.Bad)}
-	if bad := list.Bad; len(bad) > 0 {
+// ParseNetworks reads a list of IP addresses and networks.
+func ParseNetworks(text string) *NetworkList {
+	networks, bad := routing.ParseList(text)
+	list := &NetworkList{Networks: joinNetworks(networks), Count: len(networks), BadCount: len(bad)}
+	if len(bad) > 0 {
 		text := []rune(bad[0].Text)
-		result.FirstBad = fmt.Sprintf("line %d: %s: %v", bad[0].Line, string(text[:min(len(text), 40)]), bad[0].Err)
+		list.FirstBad = fmt.Sprintf("line %d: %s: %v", bad[0].Line, string(text[:min(len(text), 40)]), bad[0].Err)
 	}
-	return result
+	return list
 }
 
 // ResizeNetwork returns the network with the given number of bits that contains
@@ -330,4 +303,15 @@ func ResizeNetwork(network string, bits int) (string, error) {
 		return "", err
 	}
 	return resized.String(), nil
+}
+
+func joinNetworks(networks []netip.Prefix) string {
+	list := make([]string, len(networks))
+	for i, network := range networks {
+		list[i] = network.String()
+		if network.IsSingleIP() {
+			list[i] = network.Addr().String()
+		}
+	}
+	return strings.Join(list, ",")
 }
