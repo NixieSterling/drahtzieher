@@ -45,6 +45,7 @@ import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.data.Place
 import io.github.nixiesterling.drahtzieher.data.Profile
 import io.github.nixiesterling.drahtzieher.data.ProfileStore
+import io.github.nixiesterling.drahtzieher.data.WifiSecurity
 import io.github.nixiesterling.drahtzieher.vpn.PlaceWatcher
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import io.github.nixiesterling.drahtzieher.vpn.WifiNameProblem
@@ -109,8 +110,12 @@ fun ProfileManager(profiles: Profiles, onClose: () -> Unit) {
                 for ((name, id) in assignments.wifis.entries.sortedBy { it.key.lowercase() }) {
                     Assignment(stringResource(R.string.place_wifi, name), nameOf(id)) { assignWifi(name) }
                 }
-                val here = (currentPlace() as? Place.Wifi)?.name
-                if (here != null && here !in assignments.wifis) {
+                val wifi = currentPlace() as? Place.Wifi
+                val here = wifi?.name
+                if (here != null && wifi.security != WifiSecurity.PROTECTED) {
+                    val reason = if (wifi.security == WifiSecurity.UNPROTECTED) R.string.wifi_unprotected else R.string.wifi_unchecked
+                    Text(stringResource(reason, here), style = MaterialTheme.typography.bodySmall)
+                } else if (here != null && here !in assignments.wifis) {
                     Button(onClick = { assignWifi(here) }) { Text(stringResource(R.string.wifi_remember, here)) }
                 }
                 val wifiTitle = stringResource(R.string.wifi_by_name)

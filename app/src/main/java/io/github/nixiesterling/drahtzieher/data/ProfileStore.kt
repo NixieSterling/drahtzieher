@@ -10,10 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 /** A set of settings: the selected tunnel, routes, rules and DNS servers. An empty name means "Default". */
 data class Profile(val id: Long, val name: String)
 
+/** Whether a Wi-Fi keeps out those who do not know its password. */
+enum class WifiSecurity { PROTECTED, UNPROTECTED, UNKNOWN }
+
 /** The network the phone is in. */
 sealed interface Place {
     /** The [name] is null if Android does not reveal it. */
-    data class Wifi(val name: String?) : Place
+    data class Wifi(val name: String?, val security: WifiSecurity) : Place
 
     /** Mobile data, or anything else that is not Wi-Fi. */
     data object Mobile : Place
@@ -21,8 +24,17 @@ sealed interface Place {
 
 /** Which profile belongs to which Wi-Fi. */
 data class Assignments(val wifis: Map<String, Long>) {
-    /** Everywhere but in the known Wi-Fis, that is the default profile. */
-    fun profileFor(place: Place): Long = (place as? Place.Wifi)?.let { wifis[it.name] } ?: ProfileStore.DEFAULT_PROFILE
+    /**
+     * Everywhere but in the known Wi-Fis, that is the default profile.
+     *
+     * Anyone can set up an open Wi-Fi with the name of a known one. That must not lead to
+     * a profile that may send traffic past the tunnel, so the name only counts if the
+     * Wi-Fi is protected. A copy then needs the same password, or the phone does not join.
+     */
+    fun profileFor(place: Place): Long = (place as? Place.Wifi)
+        ?.takeIf { it.security == WifiSecurity.PROTECTED }
+        ?.let { wifis[it.name] }
+        ?: ProfileStore.DEFAULT_PROFILE
 }
 
 /** The profiles, and when to use them. Tunnels themselves are the same in all profiles. */

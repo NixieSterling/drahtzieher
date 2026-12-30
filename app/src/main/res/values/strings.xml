@@ -32,11 +32,15 @@
     <string name="profile_add">New profile from the current one</string>
     <string name="profile_delete_detail">Its settings are removed. Its Wi-Fis are forgotten.</string>
     <string name="profile_networks">Wi-Fis</string>
-    <string name="profile_networks_hint">With “Automatic”, the Wi-Fis in this list switch to their profile. Everywhere else, and with mobile data, “%1$s” is used. Anyone can give a Wi-Fi the same name as yours, so think twice before a profile sends sensitive traffic direct.</string>
+    <string name="profile_networks_hint">With “Automatic”, the Wi-Fis in this list switch to their profile. Everywhere else, and with mobile data, “%1$s” is used. Open Wi-Fis never switch, because anyone can copy their name. Those who know the password of a Wi-Fi can still copy it, so think twice before a profile sends sensitive traffic direct.</string>
     <string name="place_wifi">Wi-Fi “%1$s”</string>
+    <string name="place_unprotected_wifi">the unprotected Wi-Fi “%1$s”</string>
+    <string name="place_unchecked_wifi">Wi-Fi “%1$s”, whose protection is unknown</string>
     <string name="place_unknown_wifi">a Wi-Fi without a known name</string>
     <string name="place_mobile">Mobile data</string>
     <string name="wifi_remember">Remember “%1$s”</string>
+    <string name="wifi_unprotected">“%1$s” is not protected by a secure password. Anyone can copy it, so it does not switch the profile.</string>
+    <string name="wifi_unchecked">Android does not tell whether “%1$s” is protected, so it does not switch the profile. This needs Android 12 or later.</string>
     <string name="wifi_by_name">Add Wi-Fi by name</string>
     <string name="wifi_by_name_hint">Exactly as in the Wi-Fi settings, including upper and lower case</string>
     <string name="wifi_forget">Forget</string>

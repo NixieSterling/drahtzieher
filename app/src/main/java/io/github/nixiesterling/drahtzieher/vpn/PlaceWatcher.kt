@@ -14,7 +14,9 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import io.github.nixiesterling.drahtzieher.data.Place
+import io.github.nixiesterling.drahtzieher.data.WifiSecurity
 
 /**
  * Follows the best network that is not a VPN, until [stop] is called. All calls
@@ -69,20 +71,42 @@ class PlaceWatcher(
     private fun place(capabilities: NetworkCapabilities): Place {
         if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return Place.Mobile
         // With a lesser permission, the name would come and go with the app on the screen.
-        if (wifiNameProblem(context) != null) return Place.Wifi(null)
+        if (wifiNameProblem(context) != null) return Place.Wifi(null, WifiSecurity.UNKNOWN)
         val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             capabilities.transportInfo as? WifiInfo
         } else {
             @Suppress("DEPRECATION") // The replacement needs Android 12.
             context.applicationContext.getSystemService(WifiManager::class.java).connectionInfo
         }
-        return Place.Wifi(cleanWifiName(info?.ssid))
+        // Older versions do not tell how the current Wi-Fi is protected.
+        val security = if (info != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            wifiSecurity(info.currentSecurityType)
+        } else {
+            WifiSecurity.UNKNOWN
+        }
+        return Place.Wifi(cleanWifiName(info?.ssid), security)
     }
 }
 
 /** Removes the quotes Android puts around names. Returns null if there is no name. */
 internal fun cleanWifiName(ssid: String?): String? =
     ssid?.removeSurrounding("\"")?.takeUnless { it.isEmpty() || it == "<unknown ssid>" }
+
+/** Everything that is not known to be secure counts as unprotected. */
+@RequiresApi(Build.VERSION_CODES.S)
+internal fun wifiSecurity(type: Int): WifiSecurity = when (type) {
+    WifiInfo.SECURITY_TYPE_PSK,
+    WifiInfo.SECURITY_TYPE_SAE,
+    WifiInfo.SECURITY_TYPE_EAP,
+    WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE,
+    WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE_192_BIT,
+    WifiInfo.SECURITY_TYPE_WAPI_PSK,
+    WifiInfo.SECURITY_TYPE_WAPI_CERT,
+    -> WifiSecurity.PROTECTED
+    WifiInfo.SECURITY_TYPE_UNKNOWN -> WifiSecurity.UNKNOWN
+    // Also OWE, which encrypts but lets everyone in, and WEP, which is broken.
+    else -> WifiSecurity.UNPROTECTED
+}
 
 /** Why Android hides the name of the Wi-Fi. */
 enum class WifiNameProblem { NO_LOCATION, NOT_IN_BACKGROUND, LOCATION_OFF }

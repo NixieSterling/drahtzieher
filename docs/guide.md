@@ -1,7 +1,7 @@
 # User guide
 
 Drahtzieher sends the traffic of your phone through WireGuard tunnels, directly to the
-network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.15.0.
+network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.16.0.
 
 - [First start](#first-start)
 - [Tunnels](#tunnels)
@@ -185,8 +185,12 @@ switching.
 Android only reveals the name of a Wi-Fi with the location permission and with location
 switched on. The app does not use GPS. Without a name, the default profile is used.
 
+Open Wi-Fis never switch the profile, even if they are in the list, because anyone can set up
+another one with the same name. The Wi-Fi needs a password (WPA2 or WPA3) or a company login.
+On Android 10 and 11, the app cannot check that, so it always uses the default profile there.
+
 > [!WARNING]
-> Anyone can give a Wi-Fi the same name as yours. Make the default profile the strictest one, and send sensitive traffic through the tunnel at home, too.
+> Those who know the password of your Wi-Fi can set up a copy of it. Make the default profile the strictest one, and send sensitive traffic through the tunnel at home, too.
 
 ## Live
 
