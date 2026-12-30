@@ -1,0 +1,194 @@
+package io.github.nixiesterling.drahtzieher.ui
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import io.github.nixiesterling.drahtzieher.R
+import io.github.nixiesterling.drahtzieher.data.Tunnel
+import io.github.nixiesterling.drahtzieher.data.TunnelStore
+
+private const val MAX_CONFIG_SIZE = 64 * 1024
+
+/** Lets the user choose between direct connections and the stored tunnels. */
+@Composable
+fun TunnelList(store: TunnelStore, onSelectionChanged: () -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    var tunnels by remember { mutableStateOf(store.list()) }
+    var selected by remember { mutableStateOf(store.selected) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+
+    fun select(name: String?) {
+        if (name == selected) return
+        store.selected = name
+        selected = name
+        onSelectionChanged()
+    }
+
+    fun import(name: String, config: String?) {
+        error = try {
+            store.add(name, requireNotNull(config) { resources.getString(R.string.file_unreadable) })
+            null
+        } catch (e: Exception) {
+            resources.getString(R.string.import_failed, e.message)
+        }
+        tunnels = store.list()
+    }
+
+    val filePicker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) import(context.fileName(uri), context.readConfig(uri))
+    }
+    val scannedName = stringResource(R.string.scanned_name)
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        // Without contents, the user went back.
+        result.contents?.let { import(scannedName, it) }
+    }
+    val scanPrompt = stringResource(R.string.scan_prompt)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.selectableGroup()) {
+            Choice(
+                title = stringResource(R.string.direct),
+                detail = stringResource(R.string.direct_detail),
+                selected = selected == null,
+                onSelect = { select(null) },
+            )
+            for (tunnel in tunnels) {
+                Choice(
+                    title = tunnel.name,
+                    detail = detail(tunnel),
+                    selected = selected == tunnel.name,
+                    onSelect = { select(tunnel.name) },
+                    enabled = tunnel.info != null,
+                    onDelete = { deleting = tunnel.name },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                Text(stringResource(R.string.import_file))
+            }
+            OutlinedButton(onClick = {
+                scanner.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt(scanPrompt)
+                        .setOrientationLocked(false)
+                        .setBeepEnabled(false),
+                )
+            }) {
+                Text(stringResource(R.string.scan_qr))
+            }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+
+    deleting?.let { name ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(R.string.delete_question, name)) },
+            text = { Text(stringResource(R.string.delete_detail)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    select(if (selected == name) null else selected)
+                    store.delete(name)
+                    tunnels = store.list()
+                    deleting = null
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun detail(tunnel: Tunnel): String {
+    val info = tunnel.info ?: return stringResource(R.string.tunnel_unreadable)
+    val scope = if (info.full) {
+        stringResource(R.string.tunnel_full, info.endpoint)
+    } else {
+        stringResource(R.string.tunnel_split, info.endpoint, info.routes)
+    }
+    return if (info.hasDNS || !info.full) scope else "$scope\n${stringResource(R.string.tunnel_without_dns)}"
+}
+
+@Composable
+private fun Choice(
+    title: String,
+    detail: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    enabled: Boolean = true,
+    onDelete: (() -> Unit)? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected, onClick = null, enabled = enabled)
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (onDelete != null) {
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+        }
+    }
+}
+
+private fun Context.fileName(uri: Uri): String =
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        .orEmpty()
+
+/** Returns null if the file cannot be read or is far too large to be a configuration. */
+private fun Context.readConfig(uri: Uri): String? = runCatching {
+    contentResolver.openInputStream(uri)?.use { input ->
+        val buffer = ByteArray(MAX_CONFIG_SIZE + 1)
+        var size = 0
+        while (size < buffer.size) {
+            val count = input.read(buffer, size, buffer.size - size)
+            if (count < 0) break
+            size += count
+        }
+        if (size > MAX_CONFIG_SIZE) null else String(buffer, 0, size)
+    }
+}.getOrNull()

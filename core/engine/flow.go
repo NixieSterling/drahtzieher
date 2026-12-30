@@ -69,10 +69,11 @@ func (e *Engine) dialTCP(dst netip.AddrPort) (net.Conn, error) {
 		return nil, errors.New("the virtual DNS server only offers DNS")
 	}
 	err := errNoDNS
-	for _, server := range e.dnsServers() {
+	resolver := e.resolver()
+	for _, server := range resolver.Servers {
 		var conn net.Conn
 		ctx, cancel := context.WithTimeout(e.ctx, dnsTimeout)
-		conn, err = e.cfg.Dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(server, dnsPort).String())
+		conn, err = resolver.Dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(server, dnsPort).String())
 		cancel()
 		if err == nil {
 			return conn, nil
@@ -136,19 +137,20 @@ func (e *Engine) serveDNS(local net.Conn) {
 
 func (e *Engine) exchangeDNS(query []byte) ([]byte, error) {
 	err := errNoDNS
-	for _, server := range e.dnsServers() {
+	resolver := e.resolver()
+	for _, server := range resolver.Servers {
 		var answer []byte
-		if answer, err = e.askDNS(server, query); err == nil {
+		if answer, err = e.askDNS(resolver.Dialer, server, query); err == nil {
 			return answer, nil
 		}
 	}
 	return nil, err
 }
 
-func (e *Engine) askDNS(server netip.Addr, query []byte) ([]byte, error) {
+func (e *Engine) askDNS(dialer Dialer, server netip.Addr, query []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(e.ctx, dnsTimeout)
 	defer cancel()
-	conn, err := e.cfg.Dialer.DialContext(ctx, "udp", netip.AddrPortFrom(server, dnsPort).String())
+	conn, err := dialer.DialContext(ctx, "udp", netip.AddrPortFrom(server, dnsPort).String())
 	if err != nil {
 		return nil, err
 	}

@@ -17,6 +17,7 @@ import io.github.nixiesterling.drahtzieher.MainActivity
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import java.net.InetAddress
 
 /** Receives the traffic of all apps from Android and hands it to the Go core. */
@@ -31,7 +32,6 @@ class TrafficService : VpnService() {
             shutDown(VpnState.Off)
             return START_NOT_STICKY
         }
-        if (engine != null) return START_STICKY
         return try {
             startForeground(NOTIFICATION_ID, notification())
             start()
@@ -43,7 +43,12 @@ class TrafficService : VpnService() {
         }
     }
 
+    /** Starts with the selected tunnel. Replaces a running core without a gap. */
     private fun start() {
+        val store = TunnelStore(this)
+        val tunnel = store.selected
+        val config = tunnel?.let(store::config).orEmpty()
+
         val builder = Builder()
             .setSession(getString(R.string.app_name))
             .setMtu(Mobile.MTU.toInt())
@@ -62,20 +67,28 @@ class TrafficService : VpnService() {
         }
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
-        val engine = Mobile.start(device.detachFd())
+        val engine = Mobile.start(device.detachFd(), config)
+        stopCore()
         this.engine = engine
         followNetwork(engine)
-        VpnState.set(VpnState.On(engine))
+        VpnState.set(VpnState.On(engine, tunnel))
     }
 
-    /** Keeps the core informed about the DNS servers of the current network. */
+    /** Keeps the core informed about the current network and its DNS servers. */
     private fun followNetwork(engine: Engine) {
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+
+            override fun onAvailable(network: Network) {
+                if (current != null && current != network) engine.networkChanged()
+                current = network
+            }
+
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 val servers = properties.dnsServers
                     .filterNot { it.isLinkLocalAddress }
                     .mapNotNull { it.hostAddress }
-                engine.setDNS(servers.joinToString(","))
+                engine.setNetworkDNS(servers.joinToString(","))
             }
         }
         // This app bypasses the VPN, so its default network is the real one.
@@ -83,11 +96,15 @@ class TrafficService : VpnService() {
         networkCallback = callback
     }
 
-    private fun shutDown(state: VpnState) {
+    private fun stopCore() {
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         networkCallback = null
         engine?.stop()
         engine = null
+    }
+
+    private fun shutDown(state: VpnState) {
+        stopCore()
         VpnState.set(state)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

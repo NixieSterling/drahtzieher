@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface VpnState {
     data object Off : VpnState
 
-    data class On(val engine: Engine) : VpnState
+    /** [tunnel] is null if everything goes direct. */
+    data class On(val engine: Engine, val tunnel: String?) : VpnState
 
     data class Failed(val reason: String) : VpnState
 

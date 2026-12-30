@@ -233,8 +233,11 @@ func TestRefusedConnection(t *testing.T) {
 }
 
 func TestDNSFallsBackToNextServer(t *testing.T) {
-	p, e := start(t, internet{"udp 192.0.2.54:53": echo, "tcp 192.0.2.54:53": echo})
-	e.SetDNS([]netip.Addr{netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("192.0.2.54")})
+	p, e := start(t, internet{})
+	e.SetResolver(Resolver{
+		Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("192.0.2.54")},
+		Dialer:  internet{"udp 192.0.2.54:53": echo, "tcp 192.0.2.54:53": echo},
+	})
 	for _, network := range []string{"udp", "tcp"} {
 		c, err := p.dial(t, network, "198.18.53.2:53")
 		if err != nil {
@@ -248,8 +251,9 @@ func TestDNSFallsBackToNextServer(t *testing.T) {
 }
 
 func TestVirtualDNSOffersOnlyDNS(t *testing.T) {
-	p, e := start(t, internet{"tcp 198.18.53.2:853": echo})
-	e.SetDNS([]netip.Addr{netip.MustParseAddr("192.0.2.53")})
+	net := internet{"tcp 198.18.53.2:853": echo}
+	p, e := start(t, net)
+	e.SetResolver(Resolver{Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Dialer: net})
 	if c, err := p.dial(t, "tcp", "198.18.53.2:853"); err == nil {
 		c.Close()
 		t.Error("connection to port 853 succeeded")

@@ -47,8 +47,14 @@ type Config struct {
 	MTU    int
 	Dialer Dialer
 	// VirtualDNS is the DNS server the phone sees. The engine forwards
-	// queries to the servers set with SetDNS.
+	// queries to the resolver set with SetResolver.
 	VirtualDNS netip.Addr
+}
+
+// Resolver names the DNS servers that answer queries, and the way to them.
+type Resolver struct {
+	Servers []netip.Addr
+	Dialer  Dialer
 }
 
 // Stats counts connections and payload bytes since the engine started.
@@ -65,7 +71,7 @@ type Engine struct {
 	stack  *stack.Stack
 	link   *channel.Endpoint
 	loops  sync.WaitGroup
-	dns    atomic.Pointer[[]netip.Addr]
+	dns    atomic.Pointer[Resolver]
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
@@ -122,16 +128,16 @@ func (e *Engine) configureStack() error {
 	return nil
 }
 
-// SetDNS replaces the servers that answer queries sent to VirtualDNS.
-func (e *Engine) SetDNS(servers []netip.Addr) {
-	e.dns.Store(&servers)
+// SetResolver replaces the servers that answer queries sent to VirtualDNS.
+func (e *Engine) SetResolver(r Resolver) {
+	e.dns.Store(&r)
 }
 
-func (e *Engine) dnsServers() []netip.Addr {
-	if servers := e.dns.Load(); servers != nil {
-		return *servers
+func (e *Engine) resolver() Resolver {
+	if r := e.dns.Load(); r != nil {
+		return *r
 	}
-	return nil
+	return Resolver{}
 }
 
 // Stats returns the current counters.

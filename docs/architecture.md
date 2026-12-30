@@ -15,11 +15,12 @@ Inside the core:
 | Package | Responsibility |
 |---|---|
 | `engine` | Accepts packets, turns them into connections and forwards them |
-| `outbound` | Ways out of the phone, only "direct" so far |
+| `outbound` | Direct connections to the network |
+| `wireguard` | Reads configurations and sends connections through a tunnel |
 | `mobile` | Interface to Kotlin |
 
-**Available today:** all TCP and UDP connections go directly to the network. There are
-no rules and no encryption yet.
+**Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
+connections. There are no rules yet.
 
 ## From packets to connections
 
@@ -43,6 +44,23 @@ one, the engine opens a real connection to the destination and copies the data a
 3. It checks the rules from top to bottom. The first match wins.
 4. The connection goes straight to the network, through a tunnel, or is blocked.
 5. The result shows up in the live view and, on request, in the PCAP export.
+
+## The WireGuard tunnel
+
+WireGuard encrypts packets, but the engine works with connections. So the tunnel has a
+second gVisor network stack that turns connections back into packets.
+
+- **AllowedIPs decide:** Matching destinations go through the tunnel, the rest goes
+  direct, as with WireGuard on other systems.
+- **No silent leaks:** If the server does not answer, its traffic is blocked. If a tunnel
+  takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
+- **DNS:** Queries go to the servers in the configuration. Without any, they go to the
+  servers of the current network, outside of the tunnel. The app points that out.
+- **Changing server addresses:** The core looks the server up again when the network
+  changes or the server stops answering.
+- **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
+  Keystore. Error messages never contain values from a configuration.
+- **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
 
 ## Why a custom core?
 

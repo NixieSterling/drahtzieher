@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.net.VpnService
 import android.os.Build
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -22,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -35,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.core.mobile.Stats
+import io.github.nixiesterling.drahtzieher.core.mobile.TunnelStatus
+import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import io.github.nixiesterling.drahtzieher.vpn.TrafficService
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import kotlinx.coroutines.delay
@@ -59,18 +66,20 @@ fun HomeScreen() {
     // The VPN also works without notifications, so the answer does not matter.
     val notificationPermission = rememberLauncherForActivityResult(RequestPermission()) { start() }
 
+    val on = state as? VpnState.On
+    val readings = on?.let { readings(it.engine) }
+
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.safeDrawingPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            modifier = Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-            Text(statusText(state, denied), textAlign = TextAlign.Center)
+            Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
 
-            val on = state as? VpnState.On
-            if (on != null) {
-                Counters(on.engine)
+            if (readings != null) {
+                Counters(readings)
                 Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
                     Text(stringResource(R.string.stop))
                 }
@@ -85,6 +94,10 @@ fun HomeScreen() {
                     Text(stringResource(R.string.start))
                 }
             }
+            TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
+                // Restarts the core with the new choice, but only if it is running.
+                if (on != null) context.startForegroundService(TrafficService.startIntent(context))
+            })
             Text(
                 stringResource(R.string.core_version, Mobile.version()),
                 style = MaterialTheme.typography.bodySmall,
@@ -93,23 +106,48 @@ fun HomeScreen() {
     }
 }
 
+/** What the core reports once per second. */
+private class Readings(val stats: Stats, val tunnel: TunnelStatus?)
+
 @Composable
-private fun statusText(state: VpnState, denied: Boolean): String = when (state) {
-    is VpnState.On -> stringResource(R.string.status_on)
+private fun readings(engine: Engine): Readings {
+    fun read() = Readings(engine.stats(), engine.tunnelStatus())
+    val readings by key(engine) {
+        produceState(read()) {
+            while (true) {
+                delay(1000)
+                value = read()
+            }
+        }
+    }
+    return readings
+}
+
+@Composable
+private fun statusText(state: VpnState, readings: Readings?, denied: Boolean): String = when (state) {
+    is VpnState.On -> when {
+        state.tunnel == null -> stringResource(R.string.status_direct)
+        readings?.tunnel?.waiting == true -> stringResource(R.string.status_waiting, state.tunnel)
+        else -> stringResource(R.string.status_tunnel, state.tunnel)
+    }
     is VpnState.Failed -> stringResource(R.string.status_failed, state.reason)
     VpnState.Off -> stringResource(if (denied) R.string.permission_denied else R.string.status_off)
 }
 
 @Composable
-private fun Counters(engine: Engine) {
+private fun Counters(readings: Readings) {
     val context = LocalContext.current
-    val stats by produceState(engine.stats(), engine) {
-        while (true) {
-            delay(1000)
-            value = engine.stats()
-        }
-    }
+    val stats = readings.stats
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val lastHandshake = readings.tunnel?.lastHandshake ?: 0
+        if (lastHandshake > 0) {
+            Counter(
+                stringResource(R.string.last_handshake),
+                DateUtils.getRelativeTimeSpanString(
+                    lastHandshake * 1000, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS,
+                ).toString(),
+            )
+        }
         Counter(
             stringResource(R.string.connections),
             stringResource(R.string.connections_value, stats.active, stats.total),
