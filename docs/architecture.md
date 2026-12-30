@@ -60,6 +60,9 @@ second gVisor network stack that turns connections back into packets.
   takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
 - **DNS:** Queries go to the servers in the configuration, unless the user chose others in
   the DNS tab. Without any, they go to the servers of the current network, outside of the tunnel. The app points that out.
+- **DNS for domains:** `DNS = 10.0.0.1, home.lan` means that the server only answers for names
+  below `home.lan`, always through this tunnel. If the selected tunnel takes all traffic, it
+  gets the other queries, too. Queries over TCP, which are rare, ignore domains.
 - **Changing server addresses:** The core looks the server up again when the network
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android

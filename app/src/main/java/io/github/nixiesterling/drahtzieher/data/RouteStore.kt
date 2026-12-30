@@ -25,11 +25,14 @@ class RouteStore(context: Context) {
         get() = decodeRoutes(preferences.getString(ROUTES, null).orEmpty())
         private set(value) = preferences.edit { putString(ROUTES, encodeRoutes(value)) }
 
-    /** Replaces the route with the same ID, or adds it with a new one if the ID is 0. */
+    /**
+     * Replaces the route with the same ID, or adds it with a new one if the ID is 0.
+     * New routes go to the top, so they win against older ones for the same network.
+     */
     fun save(route: Route) {
         val old = routes
         routes = if (route.id == 0L) {
-            old + route.copy(id = (old.maxOfOrNull { it.id } ?: 0) + 1)
+            listOf(route.copy(id = (old.maxOfOrNull { it.id } ?: 0) + 1)) + old
         } else {
             old.map { if (it.id == route.id) route else it }
         }

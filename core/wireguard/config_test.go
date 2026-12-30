@@ -137,3 +137,13 @@ func TestAllowNetwork(t *testing.T) {
 		t.Error("guessed the server")
 	}
 }
+
+func TestDNSDomains(t *testing.T) {
+	c, err := ParseConfig(strings.Replace(configText("10.0.0.0/8"), "[Interface]", "[Interface]\nDNS = 10.0.0.1, Home.lan, ~corp.example.", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.Domains, " "); got != "home.lan corp.example home.lan" { // the last one is from configText
+		t.Errorf("domains = %q", got)
+	}
+}

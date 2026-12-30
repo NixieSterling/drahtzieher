@@ -22,7 +22,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.9.0"
+const version = "0.10.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -134,7 +134,11 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 	e := &Engine{started: time.Now(), paths: setup.paths(), tunnels: map[string]*wireguard.Tunnel{}}
 	e.rules.Store(rules.copy())
 	if cfg := e.paths.configs[e.paths.selected]; cfg != nil {
-		e.tunnelDNS = cfg.DNS
+		// With domains, the servers of a split tunnel only answer for those. If the
+		// tunnel takes everything, no query may leave past it.
+		if len(cfg.Domains) == 0 || cfg.Full() {
+			e.tunnelDNS = cfg.DNS
+		}
 	} else if e.paths.selected != "" {
 		vpn.Close()
 		return nil, errors.New("the selected tunnel is missing")
@@ -208,19 +212,32 @@ func (e *Engine) applyDNS() {
 // the user follow the routes. The servers of the network are often only
 // reachable directly.
 func (e *Engine) chooseDNS() engine.Resolver {
+	r := engine.Resolver{Servers: e.networkDNS, Dialer: outbound.Direct{}}
 	switch {
 	case len(e.customDNS) > 0:
-		return engine.Resolver{Servers: e.customDNS, Dialer: dnsDialer{e}}
+		r.Servers, r.Dialer = e.customDNS, dnsDialer{e, ""}
 	case len(e.tunnelDNS) > 0:
-		return engine.Resolver{Servers: e.tunnelDNS, Dialer: dnsDialer{e}}
+		r.Servers, r.Dialer = e.tunnelDNS, dnsDialer{e, ""}
 	}
-	return engine.Resolver{Servers: e.networkDNS, Dialer: outbound.Direct{}}
+	for _, name := range e.paths.names() {
+		cfg := e.paths.configs[name]
+		if len(cfg.DNS) == 0 {
+			continue
+		}
+		for _, domain := range cfg.Domains {
+			r.Zones = append(r.Zones, engine.Zone{Domain: domain, Servers: cfg.DNS, Dialer: dnsDialer{e, name}})
+		}
+	}
+	return r
 }
 
 // DNSStatus describes how name lookups are going.
 type DNSStatus struct {
 	// Servers are the servers in use, separated by commas.
-	Servers  string
+	Servers string
+	// Zones lists domains with their own servers, one per line: domain, servers
+	// and tunnel, separated by tabs.
+	Zones    string
 	Answered int64
 	Failed   int64
 	// LastError is the reason of the most recent failure.
@@ -232,10 +249,15 @@ type DNSStatus struct {
 // DNSStatus returns the current state.
 func (e *Engine) DNSStatus() *DNSStatus {
 	e.dnsMu.Lock()
-	servers := e.chooseDNS().Servers
+	resolver := e.chooseDNS()
 	e.dnsMu.Unlock()
 	s := e.engine.DNSStats()
-	status := &DNSStatus{Servers: joinAddrs(servers), Answered: s.Answered, Failed: s.Failed}
+	status := &DNSStatus{Servers: joinAddrs(resolver.Servers), Answered: s.Answered, Failed: s.Failed}
+	var zones []string
+	for _, z := range resolver.Zones {
+		zones = append(zones, z.Domain+"\t"+joinAddrs(z.Servers)+"\t"+z.Dialer.(dnsDialer).tunnel)
+	}
+	status.Zones = strings.Join(zones, "\n")
 	if s.LastError != nil {
 		status.LastError = s.LastError.Error()
 		status.Forbidden = errors.Is(s.LastError, os.ErrPermission)

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,6 +66,28 @@ type Config struct {
 type Resolver struct {
 	Servers []netip.Addr
 	Dialer  Dialer
+	// Zones have their own servers. The longest matching domain wins, and the
+	// first one if there are several.
+	Zones []Zone
+}
+
+// Zone names the DNS servers for a domain and everything below it.
+type Zone struct {
+	Domain  string
+	Servers []netip.Addr
+	Dialer  Dialer
+}
+
+// zone returns the zone name belongs to, or nil.
+func (r *Resolver) zone(name string) *Zone {
+	var best *Zone
+	for i, z := range r.Zones {
+		inside := name == z.Domain || strings.HasSuffix(name, "."+z.Domain)
+		if inside && (best == nil || len(z.Domain) > len(best.Domain)) {
+			best = &r.Zones[i]
+		}
+	}
+	return best
 }
 
 // Stats counts connections and payload bytes since the engine started.
@@ -154,6 +177,16 @@ func (e *Engine) configureStack() error {
 // SetResolver replaces the servers that answer queries sent to VirtualDNS.
 func (e *Engine) SetResolver(r Resolver) {
 	e.dns.Store(&r)
+}
+
+// resolverFor returns the resolver for a name.
+func (e *Engine) resolverFor(name string) Resolver {
+	if r := e.dns.Load(); r != nil && name != "" {
+		if z := r.zone(name); z != nil {
+			return Resolver{Servers: z.Servers, Dialer: z.Dialer}
+		}
+	}
+	return e.resolver()
 }
 
 // resolver waits a moment if there are no servers. Apps send queries as soon as

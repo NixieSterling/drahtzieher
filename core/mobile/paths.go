@@ -3,7 +3,9 @@ package mobile
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/NixieSterling/drahtzieher/core/routing"
@@ -115,10 +117,23 @@ func (p paths) decide(rules *Rules, owner int, remote netip.Addr) path {
 	return p.byDefault(remote)
 }
 
-// decideDNS finds the way to a DNS server.
-func (p paths) decideDNS(rules *Rules, server netip.Addr) path {
+// names returns the tunnels with the selected one first.
+func (p paths) names() []string {
+	names := slices.Sorted(maps.Keys(p.configs))
+	if i := slices.Index(names, p.selected); i > 0 {
+		names = slices.Insert(slices.Delete(names, i, i+1), 0, p.selected)
+	}
+	return names
+}
+
+// decideDNS finds the way to a DNS server. If the configuration of a tunnel
+// names it for certain domains, only that tunnel will do.
+func (p paths) decideDNS(rules *Rules, tunnel string, server netip.Addr) path {
 	if found, ok := p.byRoute(rules, server); ok {
 		return found
+	}
+	if tunnel != "" {
+		return p.to(ActionTunnel+":"+tunnel, server)
 	}
 	// With Table = off, the servers in the configuration still belong to the
 	// other side of the tunnel.

@@ -147,6 +147,11 @@ private fun Status(state: VpnState.On) {
             stringResource(R.string.dns_in_use),
             status.servers.replace(",", "\n").ifEmpty { stringResource(R.string.dns_none) },
         )
+        for (zone in status.zones.lines().map { it.split('\t') }) {
+            if (zone.size == 3) {
+                Counter(zone[0], stringResource(R.string.dns_zone, zone[1].replace(",", "\n"), zone[2]))
+            }
+        }
         Counter(stringResource(R.string.dns_answered), "%,d".format(status.answered))
         Counter(stringResource(R.string.dns_failed), "%,d".format(status.failed))
         if (status.lastError.isNotEmpty()) {

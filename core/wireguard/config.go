@@ -20,8 +20,10 @@ type Config struct {
 	PrivateKey Key
 	Addresses  []netip.Prefix
 	DNS        []netip.Addr
-	MTU        int
-	Peers      []Peer
+	// Domains are the names that the servers in DNS are responsible for.
+	Domains []string
+	MTU     int
+	Peers   []Peer
 	// TableOff means that only explicit rules send traffic into the tunnel.
 	TableOff bool
 }
@@ -113,9 +115,10 @@ func (c *Config) set(name, value string) (err error) {
 		c.MTU, err = parseNumber(value, 1280, 1500)
 	case "dns":
 		for _, s := range list(value) {
-			// Anything that is not an address is a search domain.
 			if addr, err := netip.ParseAddr(s); err == nil {
 				c.DNS = append(c.DNS, addr)
+			} else if domain := strings.ToLower(strings.Trim(s, "~.")); domain != "" {
+				c.Domains = append(c.Domains, domain)
 			}
 		}
 	default:

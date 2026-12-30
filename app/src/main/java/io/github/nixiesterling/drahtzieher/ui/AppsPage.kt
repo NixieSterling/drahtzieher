@@ -56,7 +56,6 @@ internal fun AppsPage() {
     val apps by produceState<List<InstalledApp>?>(null) {
         value = withContext(Dispatchers.Default) { directory.installed() }
     }
-    val tunnels = remember { TunnelStore(context).names() }
     var rules by remember { mutableStateOf(store.apps()) }
     var others by remember { mutableStateOf(store.others) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -108,19 +107,10 @@ internal fun AppsPage() {
     }
 
     choosing?.let { app ->
-        ActionDialog(
-            title = app.name,
-            actions = listOf(Mobile.ActionDefault, Mobile.ActionTunnel) + tunnels.map(::tunnelTarget) +
-                listOf(Mobile.ActionDirect, Mobile.ActionBlock),
-            selected = rules[app.uid] ?: Mobile.ActionDefault,
-            defaultDetail = stringResource(R.string.action_default_detail),
-            onSelect = {
-                store.setApp(app.packages, it)
-                rules = store.apps()
-                VpnState.applyRules(context)
-            },
-            onClose = { choosing = null },
-        )
+        AppRuleDialog(app.uid, app.name, app.packages) {
+            choosing = null
+            rules = store.apps()
+        }
     }
     if (choosingOthers) {
         ActionDialog(
@@ -136,6 +126,26 @@ internal fun AppsPage() {
             onClose = { choosingOthers = false },
         )
     }
+}
+
+/** Lets the user choose the rule for one app, which can consist of several [packages]. */
+@Composable
+internal fun AppRuleDialog(uid: Int, name: String, packages: List<String>, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { RuleStore(context) }
+    val tunnels = remember { TunnelStore(context).names() }
+    ActionDialog(
+        title = name,
+        actions = listOf(Mobile.ActionDefault, Mobile.ActionTunnel) + tunnels.map(::tunnelTarget) +
+            listOf(Mobile.ActionDirect, Mobile.ActionBlock),
+        selected = remember { store.apps()[uid] ?: Mobile.ActionDefault },
+        defaultDetail = stringResource(R.string.action_default_detail),
+        onSelect = {
+            store.setApp(packages, it)
+            VpnState.applyRules(context)
+        },
+        onClose = onClose,
+    )
 }
 
 @Composable

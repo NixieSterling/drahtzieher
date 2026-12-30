@@ -7,6 +7,7 @@ import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 data class LiveConnection(
     val id: Long,
     val protocol: String,
+    val uid: Int,
     val app: AppInfo,
     val domain: String,
     val ip: String,
@@ -44,6 +45,7 @@ fun Engine.liveConnections(apps: AppDirectory): List<LiveConnection> {
 private fun Connection.toLive(apps: AppDirectory) = LiveConnection(
     id = id,
     protocol = protocol,
+    uid = uid,
     app = apps.find(uid),
     domain = domain,
     ip = ip,

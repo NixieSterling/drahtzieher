@@ -103,6 +103,7 @@ func (e *Engine) dialTCP(entry *entry, dst netip.AddrPort) (net.Conn, error) {
 	if dst.Port() != dnsPort {
 		return nil, errors.New("the virtual DNS server only offers DNS")
 	}
+	// The name is not known yet, so zones do not apply. Queries over TCP are rare.
 	err := errNoDNS
 	resolver := e.resolver()
 	for _, server := range resolver.Servers {
@@ -166,7 +167,7 @@ func (e *Engine) serveDNS(local net.Conn, id stack.TransportEndpointID) {
 		name := queryName(query)
 		entry.setDomain(name)
 		go func() {
-			answer, err := e.exchangeDNS(query)
+			answer, err := e.exchangeDNS(name, query)
 			if err != nil {
 				e.dnsFailed.Add(1)
 				e.dnsError.Store(&err)
@@ -185,12 +186,12 @@ func (e *Engine) serveDNS(local net.Conn, id stack.TransportEndpointID) {
 	}
 }
 
-func (e *Engine) exchangeDNS(query []byte) ([]byte, error) {
+func (e *Engine) exchangeDNS(name string, query []byte) ([]byte, error) {
 	if answer := emptyAnswer(query, e.hideIPv4.Load(), e.hideIPv6.Load()); answer != nil {
 		return answer, nil
 	}
 	err := errNoDNS
-	resolver := e.resolver()
+	resolver := e.resolverFor(name)
 	for _, server := range resolver.Servers {
 		var answer []byte
 		if answer, err = e.askDNS(resolver.Dialer, server, query); err == nil {
