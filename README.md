@@ -5,7 +5,8 @@ traffic inspection and rule-based routing.
 
 The name is German for "wire puller": someone who pulls the strings behind the scenes.
 
-**Status:** App skeleton. There are no VPN features yet.
+**Status:** The app sends the traffic of the phone through one WireGuard tunnel, or
+directly without encryption. There are no rules yet.
 
 ## Planned
 

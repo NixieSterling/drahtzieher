@@ -10,7 +10,32 @@ Drahtzieher has two parts:
 `core/mobile` connects the two. The `gomobile` tool turns it into
 `app/libs/core.aar`, which Kotlin uses like any other library.
 
-**Available today:** only the skeleton. The app asks the core for its version.
+Inside the core:
+
+| Package | Responsibility |
+|---|---|
+| `engine` | Accepts packets, turns them into connections and forwards them |
+| `outbound` | Direct connections to the network |
+| `wireguard` | Reads configurations and sends connections through a tunnel |
+| `mobile` | Interface to Kotlin |
+
+**Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
+connections. There are no rules yet.
+
+## From packets to connections
+
+Android gives a VPN app raw IP packets. The engine feeds them to gVisor, a network
+stack that runs inside the app and plays the remote side of every connection. For each
+one, the engine opens a real connection to the destination and copies the data across.
+
+- **DNS:** The phone sees the virtual server `198.18.53.2`. The engine passes queries on
+  to the DNS servers of the current network, so switching networks just works.
+- **No loops:** The app excludes itself from the VPN. Otherwise its own connections
+  would end up in the engine again.
+- **Ping does not work:** ICMP is dropped. gVisor would answer pings itself and make
+  every host look reachable.
+- **Local network:** The app targets Android 16, because newer targets need an extra
+  permission for connections to the local network.
 
 ## Planned path of a connection
 
@@ -19,6 +44,23 @@ Drahtzieher has two parts:
 3. It checks the rules from top to bottom. The first match wins.
 4. The connection goes straight to the network, through a tunnel, or is blocked.
 5. The result shows up in the live view and, on request, in the PCAP export.
+
+## The WireGuard tunnel
+
+WireGuard encrypts packets, but the engine works with connections. So the tunnel has a
+second gVisor network stack that turns connections back into packets.
+
+- **AllowedIPs decide:** Matching destinations go through the tunnel, the rest goes
+  direct, as with WireGuard on other systems.
+- **No silent leaks:** If the server does not answer, its traffic is blocked. If a tunnel
+  takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
+- **DNS:** Queries go to the servers in the configuration. Without any, they go to the
+  servers of the current network, outside of the tunnel. The app points that out.
+- **Changing server addresses:** The core looks the server up again when the network
+  changes or the server stops answering.
+- **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
+  Keystore. Error messages never contain values from a configuration.
+- **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
 
 ## Why a custom core?
 

@@ -1,0 +1,271 @@
+package wireguard
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+)
+
+const (
+	dialTimeout = 15 * time.Second
+	// How often to check whether a server has to be looked up again.
+	checkInterval = 20 * time.Second
+	// WireGuard renews its keys every two minutes while data flows, so an
+	// older handshake means the server does not answer.
+	staleHandshake = 3 * time.Minute
+)
+
+// Dialer opens connections outside of the tunnel.
+type Dialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+// Status describes the contact with the servers.
+type Status struct {
+	// LastHandshake is zero if there has not been any contact yet.
+	LastHandshake  time.Time
+	Sent, Received int64
+	// Waiting means a server has not answered yet, or has stopped answering.
+	Waiting bool
+}
+
+// Tunnel is a running WireGuard tunnel.
+type Tunnel struct {
+	cfg    *Config
+	direct Dialer
+	net    *netDevice
+	dev    *device.Device
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wake   chan struct{}
+	loop   sync.WaitGroup
+	silent atomic.Bool
+}
+
+// Start sets up the tunnel. It does not wait for the servers: until they
+// answer, connections through the tunnel fail. Destinations outside of
+// AllowedIPs are dialed with direct.
+func Start(cfg *Config, direct Dialer) (*Tunnel, error) {
+	netDev, err := newNetDevice(cfg.Addresses, cfg.MTU)
+	if err != nil {
+		return nil, err
+	}
+	logger := &device.Logger{
+		Verbosef: device.DiscardLogf,
+		Errorf:   func(format string, args ...any) { log.Printf("wireguard: "+format, args...) },
+	}
+	t := &Tunnel{
+		cfg:    cfg,
+		direct: direct,
+		net:    netDev,
+		dev:    device.NewDevice(netDev, conn.NewDefaultBind(), logger),
+		wake:   make(chan struct{}, 1),
+	}
+	t.ctx, t.cancel = context.WithCancel(context.Background())
+	if err := t.dev.IpcSet(cfg.deviceSettings()); err != nil {
+		t.Close()
+		return nil, fmt.Errorf("configure WireGuard: %w", err)
+	}
+	if err := t.dev.Up(); err != nil {
+		t.Close()
+		return nil, fmt.Errorf("start WireGuard: %w", err)
+	}
+	t.loop.Go(t.followServers)
+	return t, nil
+}
+
+// deviceSettings translates the configuration for wireguard-go. Endpoints are
+// missing, because host names have to be looked up first.
+func (c *Config) deviceSettings() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "private_key=%s\n", c.PrivateKey.hex())
+	for _, p := range c.Peers {
+		fmt.Fprintf(&b, "public_key=%s\n", p.PublicKey.hex())
+		if p.PresharedKey != (Key{}) {
+			fmt.Fprintf(&b, "preshared_key=%s\n", p.PresharedKey.hex())
+		}
+		fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", p.Keepalive)
+		for _, prefix := range p.AllowedIPs {
+			fmt.Fprintf(&b, "allowed_ip=%s\n", prefix)
+		}
+	}
+	return b.String()
+}
+
+// DialContext connects to address through the tunnel, or directly if the
+// tunnel is not responsible for it.
+func (t *Tunnel) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	dst, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return nil, err
+	}
+	switch t.cfg.Route(dst.Addr()) {
+	case RouteDirect:
+		return t.direct.DialContext(ctx, network, address)
+	case RouteBlock:
+		return nil, errBlocked
+	}
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	return t.net.dial(ctx, network, dst)
+}
+
+// NetworkChanged makes the tunnel reconnect over the new network.
+func (t *Tunnel) NetworkChanged() {
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Status returns the most recent handshake and the total traffic.
+func (t *Tunnel) Status() Status {
+	var s Status
+	for _, p := range t.peerStatus() {
+		if p.LastHandshake.After(s.LastHandshake) {
+			s.LastHandshake = p.LastHandshake
+		}
+		s.Sent += p.Sent
+		s.Received += p.Received
+	}
+	s.Waiting = s.LastHandshake.IsZero() || t.silent.Load() && time.Since(s.LastHandshake) > staleHandshake
+	return s
+}
+
+// Close ends the tunnel and all connections in it.
+func (t *Tunnel) Close() {
+	t.cancel()
+	t.loop.Wait()
+	t.net.Close()
+	t.dev.Close()
+}
+
+// followServers looks up the servers and keeps their addresses current. That
+// matters for servers at home, whose address may change every day.
+func (t *Tunnel) followServers() {
+	ticker := time.NewTicker(checkInterval)
+	defer ticker.Stop()
+	attempts := make([]int, len(t.cfg.Peers))
+	found := make([]bool, len(t.cfg.Peers))
+	sentBefore := make([]int64, len(t.cfg.Peers))
+	networkChanged := false
+	for {
+		status := t.peerStatus()
+		missing, anySilent := false, false
+		for i, p := range t.cfg.Peers {
+			s := status[p.PublicKey]
+			silent := s.Sent > sentBefore[i] && time.Since(s.LastHandshake) > staleHandshake
+			sentBefore[i] = s.Sent
+			anySilent = anySilent || silent
+			if !found[i] || silent || networkChanged {
+				if t.updateEndpoint(p, attempts[i]) {
+					found[i] = true
+				}
+				attempts[i]++
+			}
+			missing = missing || !found[i]
+		}
+		networkChanged = false
+		t.silent.Store(anySilent)
+
+		// Without an address nothing works at all, so retry sooner.
+		var retry <-chan time.Time
+		if missing {
+			retry = time.After(3 * time.Second)
+		}
+		select {
+		case <-t.ctx.Done():
+			return
+		case <-t.wake:
+			networkChanged = true
+			if err := t.dev.BindUpdate(); err != nil {
+				log.Printf("wireguard: reopen socket: %v", err)
+			}
+		case <-retry:
+		case <-ticker.C:
+		}
+		if networkChanged {
+			t.dev.SendKeepalivesToPeersWithCurrentKeypair()
+		}
+	}
+}
+
+func (t *Tunnel) updateEndpoint(p Peer, attempt int) bool {
+	endpoint, err := resolve(t.ctx, p.Endpoint, attempt)
+	if err != nil {
+		return false
+	}
+	return t.dev.IpcSet(fmt.Sprintf("public_key=%s\nupdate_only=true\nendpoint=%s\n", p.PublicKey.hex(), endpoint)) == nil
+}
+
+// resolve looks up a server. If it has several addresses, for example IPv4 and
+// IPv6, each attempt picks the next one.
+func resolve(ctx context.Context, endpoint string, attempt int) (netip.AddrPort, error) {
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if len(addrs) == 0 {
+		return netip.AddrPort{}, fmt.Errorf("no address for server")
+	}
+	return netip.AddrPortFrom(addrs[attempt%len(addrs)].Unmap(), uint16(number)), nil
+}
+
+func (t *Tunnel) peerStatus() map[Key]Status {
+	settings, err := t.dev.IpcGet()
+	if err != nil {
+		return nil
+	}
+	return parseStatus(settings)
+}
+
+func parseStatus(settings string) map[Key]Status {
+	peers := map[Key]Status{}
+	var current Key
+	for line := range strings.Lines(settings) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if name == "public_key" {
+			hex.Decode(current[:], []byte(value))
+			peers[current] = Status{}
+			continue
+		}
+		s := peers[current]
+		number, _ := strconv.ParseInt(value, 10, 64)
+		switch name {
+		case "last_handshake_time_sec":
+			if number > 0 {
+				s.LastHandshake = time.Unix(number, 0)
+			}
+		case "tx_bytes":
+			s.Sent = number
+		case "rx_bytes":
+			s.Received = number
+		default:
+			continue
+		}
+		peers[current] = s
+	}
+	return peers
+}

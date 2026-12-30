@@ -2,4 +2,40 @@
 <resources>
     <string name="app_name">Drahtzieher</string>
     <string name="core_version">Network core %1$s</string>
+
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="status_off">Off</string>
+    <string name="status_direct">On – all traffic goes direct, without encryption</string>
+    <string name="status_tunnel">On – connected through %1$s</string>
+    <string name="status_waiting">On – no answer from %1$s. Its traffic is blocked until it responds.</string>
+    <string name="status_failed">Could not start: %1$s</string>
+    <string name="permission_denied">Android needs your permission to set up the VPN</string>
+    <string name="not_prepared">the VPN permission is missing</string>
+
+    <string name="direct">Direct</string>
+    <string name="direct_detail">No tunnel, no encryption</string>
+    <string name="tunnel_full">%1$s\nTakes all traffic</string>
+    <string name="tunnel_split">%1$s\nOnly takes %2$s, the rest goes direct</string>
+    <string name="tunnel_without_dns">No DNS server set: website names are looked up outside of the tunnel</string>
+    <string name="tunnel_unreadable">Cannot be read any more. Delete and import it again.</string>
+    <string name="import_file">Import file</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="scan_prompt">Point the camera at the WireGuard QR code</string>
+    <string name="scanned_name">scanned</string>
+    <string name="import_failed">Import failed: %1$s</string>
+    <string name="file_unreadable">the file is not a WireGuard configuration</string>
+    <string name="delete">Delete</string>
+    <string name="delete_question">Delete %1$s?</string>
+    <string name="delete_detail">The configuration and its private key are removed from this phone.</string>
+    <string name="cancel">Cancel</string>
+    <string name="last_handshake">Last contact</string>
+
+    <string name="connections">Connections</string>
+    <string name="connections_value">%1$d active, %2$d total</string>
+    <string name="sent">Sent</string>
+    <string name="received">Received</string>
+
+    <string name="notification_channel">VPN status</string>
+    <string name="notification_text">Traffic runs through Drahtzieher</string>
 </resources>
