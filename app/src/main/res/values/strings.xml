@@ -3,6 +3,8 @@
     <string name="app_name">Drahtzieher</string>
     <string name="core_version">Network core %1$s</string>
 
+    <string name="licenses">Licenses</string>
+
     <string name="start">Start</string>
     <string name="stop">Stop</string>
     <string name="status_off">Off</string>

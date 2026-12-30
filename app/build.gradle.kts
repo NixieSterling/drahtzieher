@@ -31,6 +31,12 @@ android {
         }
     }
 
+    // An encrypted list for Google Play, which free app stores do not accept.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildFeatures {
         compose = true
     }

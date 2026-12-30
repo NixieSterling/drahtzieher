@@ -110,6 +110,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
             stringResource(R.string.core_version, Mobile.version()),
             style = MaterialTheme.typography.bodySmall,
         )
+        Licenses()
     }
 }
 

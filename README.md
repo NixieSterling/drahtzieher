@@ -30,3 +30,10 @@ scripts/build-core.sh
 
 The APK ends up in `app/build/outputs/apk/debug/`. Every run under *Actions* on GitHub
 also has an APK attached.
+
+## License
+
+Copyright 2026 NixieSterling. Drahtzieher is free software under the
+[Apache License 2.0](LICENSE). The libraries in the app are listed with their licenses in
+[licenses.txt](app/src/main/assets/licenses.txt), which the app also shows. Update that file
+when a library is added or removed.
