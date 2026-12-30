@@ -21,14 +21,23 @@ fi
 
 tools="$root/core/build/tools"
 mkdir -p "$tools" "$root/app/libs"
-cd "$root/core"
+
+# The same source must give the same file on every computer, so that others can check
+# a release. gomobile writes the path of the source into the library, so it always has
+# to be the same.
+work=/tmp/drahtzieher-core
+if ! mkdir "$work"; then
+    echo "Another build is running, or an old one left $work behind" >&2
+    exit 1
+fi
+trap 'rm -rf "$work"' EXIT
+tar -C "$root/core" --exclude=./build -cf - . | tar -C "$work" -xf -
+cd "$work"
 
 # The gomobile version is pinned in core/go.mod.
 go build -o "$tools/" golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 export PATH="$tools:$PATH"
 
-# The same source must give the same file on every computer, so that others can check
-# a release.
 export GOFLAGS="${GOFLAGS:-} -buildvcs=false"
 
 # Newer devices use 16 KB memory pages, and the libraries must be aligned to them.
