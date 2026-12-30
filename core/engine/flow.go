@@ -127,8 +127,11 @@ func (e *Engine) serveDNS(local net.Conn) {
 		go func() {
 			answer, err := e.exchangeDNS(query)
 			if err != nil {
+				e.dnsFailed.Add(1)
+				e.dnsError.Store(&err)
 				return
 			}
+			e.dnsAnswered.Add(1)
 			e.received.Add(int64(len(answer)))
 			local.Write(answer)
 		}()
@@ -155,7 +158,8 @@ func (e *Engine) askDNS(dialer Dialer, server netip.Addr, query []byte) ([]byte,
 		return nil, err
 	}
 	defer conn.Close()
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	defer context.AfterFunc(e.ctx, func() { conn.Close() })()
+	conn.SetDeadline(time.Now().Add(dnsTimeout))
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
 	}

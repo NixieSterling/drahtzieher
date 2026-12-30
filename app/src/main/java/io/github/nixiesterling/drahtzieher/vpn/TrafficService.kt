@@ -10,13 +10,18 @@ import android.net.ConnectivityManager
 import android.net.IpPrefix
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import io.github.nixiesterling.drahtzieher.MainActivity
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import io.github.nixiesterling.drahtzieher.data.DnsSettings
 import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import java.net.InetAddress
 
@@ -68,6 +73,7 @@ class TrafficService : VpnService() {
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
         val engine = Mobile.start(device.detachFd(), config)
+        engine.setCustomDNS(DnsSettings(this).servers)
         CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()
         this.engine = engine
@@ -89,11 +95,22 @@ class TrafficService : VpnService() {
                 val servers = properties.dnsServers
                     .filterNot { it.isLinkLocalAddress }
                     .mapNotNull { it.hostAddress }
-                engine.setNetworkDNS(servers.joinToString(","))
+                runCatching { engine.setNetworkDNS(servers.joinToString(",")) }
+                    .onFailure { Log.w(TAG, "Ignored DNS servers", it) }
             }
         }
-        // This app bypasses the VPN, so its default network is the real one.
-        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+        // The default network can be our own VPN, even though this app bypasses it.
+        // So ask explicitly for the best network that is not a VPN.
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val manager = getSystemService(ConnectivityManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            manager.registerBestMatchingNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
+        } else {
+            manager.requestNetwork(request, callback)
+        }
         networkCallback = callback
     }
 

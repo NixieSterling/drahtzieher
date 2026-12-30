@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -273,6 +275,54 @@ func TestDNSFallsBackToNextServer(t *testing.T) {
 			t.Errorf("%s: got %q", network, got)
 		}
 	}
+}
+
+func TestEarlyQueryWaitsForServers(t *testing.T) {
+	p, e := start(t, internet{})
+	time.AfterFunc(200*time.Millisecond, func() {
+		e.SetResolver(Resolver{Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Dialer: internet{"udp 192.0.2.53:53": echo}})
+	})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := roundTrip(t, c, "query"); got != "query" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestDNSStatsExplainFailures(t *testing.T) {
+	p, e := start(t, internet{})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("query"))
+	waitFor(t, "failure", func() bool { return e.DNSStats().Failed == 1 })
+	if s := e.DNSStats(); s.LastError != errNoDNS || s.Answered != 0 {
+		t.Errorf("stats = %+v", s)
+	}
+}
+
+// The app relies on recognizing this case, so the cause must survive.
+func TestDNSStatsKeepPermissionError(t *testing.T) {
+	p, e := start(t, internet{})
+	e.SetResolver(Resolver{Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Dialer: forbidden{}})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("query"))
+	waitFor(t, "failure", func() bool { return errors.Is(e.DNSStats().LastError, os.ErrPermission) })
+}
+
+type forbidden struct{}
+
+func (forbidden) DialContext(context.Context, string, string) (net.Conn, error) {
+	return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("socket", syscall.EPERM)}
 }
 
 func TestVirtualDNSOffersOnlyDNS(t *testing.T) {

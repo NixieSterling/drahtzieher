@@ -2,8 +2,12 @@ package io.github.nixiesterling.drahtzieher.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.provider.Settings
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
+import io.github.nixiesterling.drahtzieher.core.mobile.DNSStatus
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Stats
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelStatus
@@ -73,6 +79,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
         Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
 
+        if (readings != null) Problem(readings.dns)
         if (readings != null) {
             Counters(readings)
             Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
@@ -100,12 +107,35 @@ fun HomeScreen(modifier: Modifier = Modifier) {
     }
 }
 
+/** Points out why nothing works, if DNS shows it. */
+@Composable
+private fun Problem(dns: DNSStatus) {
+    val context = LocalContext.current
+    // Some Android versions, such as GrapheneOS, let users deny network access.
+    val forbidden = dns.forbidden ||
+        context.checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED
+    if (!forbidden && (dns.failed == 0L || dns.answered > 0)) return
+    Text(
+        stringResource(if (forbidden) R.string.network_forbidden else R.string.dns_not_working),
+        color = MaterialTheme.colorScheme.error,
+        textAlign = TextAlign.Center,
+    )
+    if (forbidden) {
+        OutlinedButton(onClick = {
+            val settings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            context.startActivity(settings.setData(Uri.fromParts("package", context.packageName, null)))
+        }) {
+            Text(stringResource(R.string.open_settings))
+        }
+    }
+}
+
 /** What the core reports once per second. */
-private class Readings(val stats: Stats, val tunnel: TunnelStatus?)
+private class Readings(val stats: Stats, val tunnel: TunnelStatus?, val dns: DNSStatus)
 
 @Composable
 private fun readings(state: VpnState.On): Readings {
-    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus())
+    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus(), state.engine.dnsStatus())
     val readings by key(state) {
         produceState(read()) {
             while (true) {

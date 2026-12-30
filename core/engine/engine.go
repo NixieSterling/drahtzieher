@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -33,6 +34,8 @@ const (
 	maxPendingTCP = 2048
 	// Packets queued on their way to the phone.
 	queueSize = 1024
+	// How long a query waits for the first DNS servers.
+	resolverWait = 2 * time.Second
 )
 
 // Dialer opens the outgoing side of a connection.
@@ -63,6 +66,13 @@ type Stats struct {
 	Sent, Received int64
 }
 
+// DNSStats counts the queries sent to VirtualDNS.
+type DNSStats struct {
+	Answered, Failed int64
+	// LastError is the reason of the most recent failure.
+	LastError error
+}
+
 // Engine forwards traffic until it is closed.
 type Engine struct {
 	cfg    Config
@@ -76,6 +86,9 @@ type Engine struct {
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
+
+	dnsAnswered, dnsFailed atomic.Int64
+	dnsError               atomic.Pointer[error]
 }
 
 // New starts forwarding. The engine owns cfg.Device, even if New fails.
@@ -134,11 +147,18 @@ func (e *Engine) SetResolver(r Resolver) {
 	e.dns.Store(&r)
 }
 
+// resolver waits a moment if there are no servers. Apps send queries as soon as
+// the VPN starts, but Android reports the servers of the network a bit later.
 func (e *Engine) resolver() Resolver {
-	if r := e.dns.Load(); r != nil {
-		return *r
+	for deadline := time.Now().Add(resolverWait); ; {
+		if r := e.dns.Load(); r != nil && len(r.Servers) > 0 {
+			return *r
+		}
+		if time.Now().After(deadline) || e.ctx.Err() != nil {
+			return Resolver{}
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return Resolver{}
 }
 
 // SetTap calls tap with every packet to and from the phone, or stops doing so if
@@ -165,6 +185,15 @@ func (e *Engine) Stats() Stats {
 		Sent:     e.sent.Load(),
 		Received: e.received.Load(),
 	}
+}
+
+// DNSStats returns the current DNS counters.
+func (e *Engine) DNSStats() DNSStats {
+	s := DNSStats{Answered: e.dnsAnswered.Load(), Failed: e.dnsFailed.Load()}
+	if err := e.dnsError.Load(); err != nil {
+		s.LastError = *err
+	}
+	return s
 }
 
 // Done is closed when the engine stops, including when the device fails.

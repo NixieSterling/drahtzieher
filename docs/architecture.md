@@ -30,7 +30,8 @@ stack that runs inside the app and plays the remote side of every connection. Fo
 one, the engine opens a real connection to the destination and copies the data across.
 
 - **DNS:** The phone sees the virtual server `198.18.53.2`. The engine passes queries on
-  to the DNS servers of the current network, so switching networks just works.
+  to the servers chosen in the DNS tab. By default those are the servers of the tunnel, or
+  else those of the current network, so switching networks just works.
 - **No loops:** The app excludes itself from the VPN. Otherwise its own connections
   would end up in the engine again.
 - **Ping does not work:** ICMP is dropped. gVisor would answer pings itself and make
@@ -55,8 +56,8 @@ second gVisor network stack that turns connections back into packets.
   direct, as with WireGuard on other systems.
 - **No silent leaks:** If the server does not answer, its traffic is blocked. If a tunnel
   takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
-- **DNS:** Queries go to the servers in the configuration. Without any, they go to the
-  servers of the current network, outside of the tunnel. The app points that out.
+- **DNS:** Queries go to the servers in the configuration, unless the user chose others in
+  the DNS tab. Without any, they go to the servers of the current network, outside of the tunnel. The app points that out.
 - **Changing server addresses:** The core looks the server up again when the network
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android

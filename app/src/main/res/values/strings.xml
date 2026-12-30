@@ -39,6 +39,26 @@
     <string name="received">Received</string>
 
     <string name="tab_vpn">VPN</string>
+    <string name="tab_dns">DNS</string>
+    <string name="dns_title">DNS servers</string>
+    <string name="dns_hint">DNS servers translate website names into addresses. If they do not answer, nearly nothing works.</string>
+    <string name="dns_automatic">Automatic</string>
+    <string name="dns_automatic_detail">From the tunnel, or else from the current network</string>
+    <string name="dns_custom">Custom</string>
+    <string name="dns_custom_detail">Your own servers, for example the router or a Pi-hole</string>
+    <string name="dns_addresses">IP addresses, separated by commas</string>
+    <string name="dns_apply">Apply</string>
+    <string name="dns_unencrypted">Queries are not encrypted unless they go through a tunnel.</string>
+    <string name="dns_status">Status</string>
+    <string name="dns_status_off">The VPN is off. Your choice applies once you start it.</string>
+    <string name="dns_in_use">In use</string>
+    <string name="dns_none">none</string>
+    <string name="dns_answered">Answered</string>
+    <string name="dns_failed">Failed</string>
+    <string name="dns_last_error">Last error: %1$s</string>
+    <string name="network_forbidden">Drahtzieher is not allowed to use the network, so no app gets through. Turn on the network permission in the app settings, then start the VPN again.</string>
+    <string name="open_settings">Open app settings</string>
+    <string name="dns_not_working">DNS servers are not answering. Try others in the DNS tab.</string>
     <string name="tab_capture">Capture</string>
     <string name="capture_title">Packet capture</string>
     <string name="capture_switch">Record packets</string>
