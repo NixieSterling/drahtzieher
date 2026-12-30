@@ -1,7 +1,7 @@
 # User guide
 
 Drahtzieher sends the traffic of your phone through WireGuard tunnels, directly to the
-network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.14.0.
+network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.15.0.
 
 - [First start](#first-start)
 - [Tunnels](#tunnels)

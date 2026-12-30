@@ -35,7 +35,8 @@ also has an APK attached.
 
 ## Contributing
 
-Bug reports and ideas are welcome as issues. This project does not take pull requests.
+Bug reports and ideas are welcome as issues. Pull requests are
+limited to the maintainer.
 
 ## License
 
