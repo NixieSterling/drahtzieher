@@ -72,7 +72,7 @@ class TrafficService : VpnService() {
         }
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
-        val engine = Mobile.start(device.detachFd(), config)
+        val engine = Mobile.start(device.detachFd(), config, ConnectionOwner(this))
         engine.setCustomDNS(DnsSettings(this).servers)
         CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()

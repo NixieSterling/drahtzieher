@@ -64,6 +64,19 @@ second gVisor network stack that turns connections back into packets.
   Keystore. Error messages never contain values from a configuration.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
 
+## Live view
+
+The engine keeps a log of the last 1000 connections. It exists only in memory and is gone
+when the VPN stops or restarts.
+
+- **App:** Android tells the active VPN app who owns a connection (`ConnectionOwner`).
+  Android looks up names on behalf of the apps, so DNS queries may belong to the system.
+- **Domain:** Taken from the start of a TLS or HTTP connection if possible. Otherwise it is
+  the name whose DNS answer last contained the address. That is a good guess, but several
+  names can share an address.
+- **Nothing is decrypted:** TLS sends the server name in plain text. Encrypted Client Hello
+  hides it, and then the view shows a substitute name.
+
 ## Packet capture
 
 The capture sees packets where Android hands them over, before they enter a tunnel. So it

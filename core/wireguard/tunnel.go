@@ -293,3 +293,8 @@ func parseStatus(settings string) map[Key]Status {
 	}
 	return peers
 }
+
+// Route returns the way DialContext takes to addr.
+func (t *Tunnel) Route(addr netip.Addr) Route {
+	return t.cfg.Route(addr)
+}

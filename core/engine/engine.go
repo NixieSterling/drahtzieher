@@ -52,6 +52,11 @@ type Config struct {
 	// VirtualDNS is the DNS server the phone sees. The engine forwards
 	// queries to the resolver set with SetResolver.
 	VirtualDNS netip.Addr
+	// Owner returns the UID of the app that opened a connection from local to
+	// remote, or UnknownOwner. It may be nil and may be slow.
+	Owner func(protocol string, local, remote netip.AddrPort) int
+	// Route names the way to an address for display. It may be nil.
+	Route func(netip.Addr) string
 }
 
 // Resolver names the DNS servers that answer queries, and the way to them.
@@ -83,6 +88,7 @@ type Engine struct {
 	loops  sync.WaitGroup
 	dns    atomic.Pointer[Resolver]
 	tap    atomic.Pointer[func([]byte)]
+	log    *connectionLog
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
@@ -97,7 +103,7 @@ func New(cfg Config) (*Engine, error) {
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), "")}
+	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), ""), log: newConnectionLog()}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	if err := e.configureStack(); err != nil {
 		e.cancel()
@@ -185,6 +191,11 @@ func (e *Engine) Stats() Stats {
 		Sent:     e.sent.Load(),
 		Received: e.received.Load(),
 	}
+}
+
+// Connections returns up to limit recent connections, newest first.
+func (e *Engine) Connections(limit int) []Connection {
+	return e.log.latest(limit)
 }
 
 // DNSStats returns the current DNS counters.

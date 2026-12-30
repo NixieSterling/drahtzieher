@@ -21,7 +21,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -112,17 +112,17 @@ type Engine struct {
 
 // Start forwards the traffic of the VPN device with the given file descriptor.
 // With a WireGuard configuration it goes through that tunnel, with an empty one
-// it goes direct. The core owns the descriptor from here on, even if Start fails.
-func Start(fd int32, config string) (*Engine, error) {
+// it goes direct. owners may be nil. The core owns the descriptor from here on, even if Start fails.
+func Start(fd int32, config string, owners OwnerLookup) (*Engine, error) {
 	// Only a non-blocking file can be closed while a read is waiting on it.
 	if err := syscall.SetNonblock(int(fd), true); err != nil {
 		syscall.Close(int(fd))
 		return nil, fmt.Errorf("prepare VPN device: %w", err)
 	}
-	return start(os.NewFile(uintptr(fd), "tun"), config)
+	return start(os.NewFile(uintptr(fd), "tun"), config, owners)
 }
 
-func start(vpn io.ReadWriteCloser, config string) (*Engine, error) {
+func start(vpn io.ReadWriteCloser, config string, owners OwnerLookup) (*Engine, error) {
 	e := &Engine{started: time.Now(), dialer: outbound.Direct{}}
 	if config != "" {
 		cfg, err := wireguard.ParseConfig(config)
@@ -143,6 +143,8 @@ func start(vpn io.ReadWriteCloser, config string) (*Engine, error) {
 		MTU:        MTU,
 		Dialer:     e.dialer,
 		VirtualDNS: netip.MustParseAddr(DNSAddress),
+		Owner:      ownerFunc(owners),
+		Route:      e.routeName,
 	})
 	if err != nil {
 		if e.tunnel != nil {
