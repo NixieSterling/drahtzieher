@@ -61,6 +61,10 @@ jobs:
       - name: Check 16 KB alignment
         run: scripts/check-alignment.sh app/build/outputs/apk/debug/app-debug.apk
 
+      # Unsigned, only to notice problems before a release.
+      - name: Build release
+        run: ./gradlew -Pabi=arm64-v8a lintRelease assembleRelease
+
       - uses: actions/upload-artifact@v7
         with:
           name: drahtzieher-debug

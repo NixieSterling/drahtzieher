@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// The example keys from the WireGuard documentation. No server uses them.
 const (
 	testPrivate = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	testPublic  = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg="

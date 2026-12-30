@@ -7,6 +7,12 @@ plugins {
 // Without the variable, Gradle uses the machine's default debug key.
 val debugKeystore = providers.environmentVariable("DRAHTZIEHER_DEBUG_KEYSTORE").orNull
 
+// Releases have one APK for each architecture, because the core is large. Without
+// the property, the APK contains all architectures that core.aar has.
+val abis = listOf("x86_64", "arm64-v8a")
+val abi = providers.gradleProperty("abi").orNull
+require(abi == null || abi in abis) { "unknown architecture: $abi" }
+
 android {
     namespace = "io.github.nixiesterling.drahtzieher"
     compileSdk {
@@ -21,8 +27,10 @@ android {
         // grants another permission. That would break them for every app behind the VPN.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.14.0"
+        // The last digit is the architecture, so newer phones get the best APK.
+        versionCode = 16 * 10 + abis.indexOf(abi) + 1
+        versionName = "0.15.0"
+        if (abi != null) ndk { abiFilters += abi }
     }
 
     signingConfigs {
@@ -35,6 +43,15 @@ android {
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+
+    buildTypes {
+        release {
+            // scripts/release.sh signs it.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
     }
 
     buildFeatures {
