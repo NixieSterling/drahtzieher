@@ -63,12 +63,12 @@ class TrafficService : VpnService() {
         }
     }
 
-    /** Starts the selected tunnel and those that rules need. Replaces a running core without a gap. */
+    /** Starts the selected tunnel and all others that are needed. Replaces a running core without a gap. */
     private fun start() {
         val store = TunnelStore(this)
         val tunnel = store.selected
         val rules = RuleStore(this)
-        val others = rules.tunnels().filter { it != tunnel && store.exists(it) }.sorted()
+        val others = store.needed().filter { it != tunnel }.sorted()
         val setup = store.setup(listOfNotNull(tunnel) + others)
 
         val builder = Builder()

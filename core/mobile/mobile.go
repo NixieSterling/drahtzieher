@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.10.0"
+const version = "0.11.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -100,6 +101,12 @@ type TunnelStatus struct {
 	Waiting bool
 	// NotFound means the name of the server could not be looked up.
 	NotFound bool
+	// Refused means AllowedIPs of the outer tunnel do not contain the server.
+	Refused bool
+	// Outer is the tunnel that carries this one, if any.
+	Outer string
+	// OuterWaiting means that one of the tunnels that carry this one is the problem.
+	OuterWaiting bool
 	// NoData means the server answers, but nothing comes back from behind it.
 	NoData bool
 }
@@ -109,6 +116,7 @@ type Engine struct {
 	engine  *engine.Engine
 	paths   paths
 	tunnels map[string]*wireguard.Tunnel
+	order   []*wireguard.Tunnel // as they were started
 	started time.Time
 	rules   atomic.Pointer[Rules]
 
@@ -143,14 +151,15 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 		vpn.Close()
 		return nil, errors.New("the selected tunnel is missing")
 	}
-	for name, cfg := range e.paths.configs {
-		tunnel, err := wireguard.Start(cfg)
-		if err != nil {
+	for name := range e.paths.configs {
+		if e.paths.problem(name) != "" {
+			continue // its connections are blocked
+		}
+		if _, err := e.startTunnel(name); err != nil {
 			vpn.Close()
 			e.closeTunnels()
-			return nil, fmt.Errorf("%s: %w", name, err)
+			return nil, err
 		}
-		e.tunnels[name] = tunnel
 	}
 	var err error
 	e.engine, err = engine.New(engine.Config{
@@ -169,8 +178,42 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 	return e, nil
 }
 
+// startTunnel starts a tunnel after those that carry it.
+func (e *Engine) startTunnel(name string) (*wireguard.Tunnel, error) {
+	if tunnel := e.tunnels[name]; tunnel != nil {
+		return tunnel, nil
+	}
+	var outer *wireguard.Outer
+	if outerName := e.paths.outers[name]; outerName != "" {
+		tunnel, err := e.startTunnel(outerName)
+		if err != nil {
+			return nil, err
+		}
+		outer = &wireguard.Outer{Tunnel: tunnel, DNS: func() []netip.Addr { return e.dnsInside(outerName) }}
+	}
+	tunnel, err := wireguard.Start(e.paths.configs[name], outer)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	e.tunnels[name] = tunnel
+	e.order = append(e.order, tunnel)
+	return tunnel, nil
+}
+
+// dnsInside returns the servers that look up names for tunnels inside the
+// tunnel name: those in its configuration, or else those chosen by the user.
+func (e *Engine) dnsInside(name string) []netip.Addr {
+	if servers := e.paths.configs[name].DNS; len(servers) > 0 {
+		return servers
+	}
+	e.dnsMu.Lock()
+	defer e.dnsMu.Unlock()
+	return e.customDNS
+}
+
 func (e *Engine) closeTunnels() {
-	for _, tunnel := range e.tunnels {
+	// The inner ones first, because they use the outer ones.
+	for _, tunnel := range slices.Backward(e.order) {
 		tunnel.Close()
 	}
 }
@@ -324,7 +367,11 @@ func (e *Engine) TunnelStatus(name string) *TunnelStatus {
 		return nil
 	}
 	s := tunnel.Status()
-	status := &TunnelStatus{Sent: s.Sent, Received: s.Received, Waiting: s.Waiting, NotFound: s.NotFound}
+	status := &TunnelStatus{Sent: s.Sent, Received: s.Received, Waiting: s.Waiting, NotFound: s.NotFound, Refused: s.Refused}
+	status.Outer = e.paths.outers[name]
+	for outer := status.Outer; outer != "" && !status.OuterWaiting; outer = e.paths.outers[outer] {
+		status.OuterWaiting = e.tunnels[outer].Status().Waiting
+	}
 	if !s.LastHandshake.IsZero() {
 		status.LastHandshake = s.LastHandshake.Unix()
 	}

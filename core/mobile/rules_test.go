@@ -238,3 +238,41 @@ func TestDNSPerTunnel(t *testing.T) {
 		e.Stop()
 	}
 }
+
+func TestOuterTunnels(t *testing.T) {
+	addr := netip.MustParseAddr("10.2.3.4")
+	for _, tc := range []struct {
+		name          string
+		home, office  string // what carries them
+		works, others bool   // whether Home and Office work
+	}{
+		{"none", "", "", true, true},
+		{"one", "Office", "", true, true},
+		{"missing", "Gone", "", false, true},
+		{"missing further out", "Office", "Gone", false, false},
+		{"circle", "Office", "Home", false, false},
+		{"itself", "Home", "", false, true},
+		{"next to a circle", "Office", "Office", false, false},
+	} {
+		setup := twoTunnels(t, "")
+		setup.SetOuter("Home", tc.home)
+		setup.SetOuter("Office", tc.office)
+		rules := NewRules()
+		rules.SetApp(1, "tunnel:Office")
+		e, err := start(idleDevice{make(chan struct{})}, setup, rules, nil)
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		for owner, works := range map[int]bool{0: tc.works, 1: tc.others} {
+			way, route := e.decide(owner, addr)
+			_, isBlocked := way.(blocked)
+			if (route != RouteBlocked) != works || isBlocked == works {
+				t.Errorf("%s: app %d: %s", tc.name, owner, route)
+			}
+		}
+		if s := e.TunnelStatus("Home"); (s != nil) != tc.works || s != nil && (s.Outer != tc.home || s.OuterWaiting != (tc.home != "")) {
+			t.Errorf("%s: status %+v", tc.name, s)
+		}
+		e.Stop()
+	}
+}

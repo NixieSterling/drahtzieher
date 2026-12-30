@@ -11,5 +11,5 @@ Each step is its own pull request.
 - [x] 7. Several tunnels at the same time, routing table, `Table = off`
 - [x] 8. PCAP export
 - [x] 9. Routes from the live view, DNS per tunnel
-- [ ] 10. A tunnel through another tunnel
+- [x] 10. A tunnel through another tunnel
 - [ ] 11. Rules by domain

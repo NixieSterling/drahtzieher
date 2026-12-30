@@ -13,7 +13,7 @@ sealed interface VpnState {
 
     /**
      * [tunnel] takes everything without a rule. It is null if that goes direct.
-     * [others] are the tunnels that only routes and app rules use.
+     * [others] are the tunnels that routes, app rules or other tunnels use.
      *
      * Deliberately not a data class: gomobile considers all engines equal, so the
      * UI would keep showing the old one after switching tunnels.
@@ -32,7 +32,7 @@ sealed interface VpnState {
         fun applyRules(context: Context) {
             val on = mutable.value as? On ?: return
             val rules = RuleStore(context)
-            val missing = rules.tunnels().filter { it != on.tunnel && it !in on.others && TunnelStore(context).exists(it) }
+            val missing = TunnelStore(context).needed().filter { it != on.tunnel && it !in on.others }
             // A new tunnel needs a new core. A superfluous one stays until the next start.
             if (missing.isEmpty()) on.engine.setRules(rules.toCore()) else restart(context)
         }
@@ -40,7 +40,7 @@ sealed interface VpnState {
         /** Must be called after the configuration of the tunnel [name] has changed. */
         fun tunnelChanged(context: Context, name: String) {
             val on = mutable.value as? On ?: return
-            if (name == on.tunnel || name in on.others || name in RuleStore(context).tunnels()) restart(context)
+            if (name == on.tunnel || name in on.others || name in TunnelStore(context).needed()) restart(context)
         }
 
         /** Replaces the running core. */

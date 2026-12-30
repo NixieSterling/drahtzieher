@@ -201,6 +201,10 @@ private fun readings(state: VpnState.On): Readings {
 private fun statusText(state: VpnState, readings: Readings?, denied: Boolean): String = when (state) {
     is VpnState.On -> when {
         state.tunnel == null -> stringResource(R.string.status_direct)
+        // Without a status it did not start, because the tunnel that carries it is missing.
+        readings != null && readings.tunnel == null -> stringResource(R.string.status_outer_missing, state.tunnel)
+        readings?.tunnel?.outerWaiting == true -> stringResource(R.string.status_outer_waiting, state.tunnel, readings.tunnel.outer)
+        readings?.tunnel?.refused == true -> stringResource(R.string.status_refused, readings.tunnel.outer, state.tunnel)
         readings?.tunnel?.notFound == true -> stringResource(R.string.status_not_found, state.tunnel)
         readings?.tunnel?.waiting == true -> stringResource(R.string.status_waiting, state.tunnel)
         readings?.tunnel?.noData == true -> stringResource(R.string.status_no_data, state.tunnel)
@@ -229,10 +233,13 @@ private fun Counters(readings: Readings) {
                 stringResource(R.string.other_tunnel, name),
                 stringResource(
                     when {
+                        status.outerWaiting -> R.string.tunnel_outer_waiting
+                        status.refused -> R.string.tunnel_refused
                         status.notFound -> R.string.tunnel_not_found
                         status.waiting -> R.string.tunnel_waiting
                         else -> R.string.tunnel_connected
                     },
+                    status.outer,
                 ),
             )
         }

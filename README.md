@@ -5,15 +5,14 @@ traffic inspection and rule-based routing.
 
 The name is German for "wire puller": someone who pulls the strings behind the scenes.
 
-**Status:** The app sends the traffic of the phone through one WireGuard tunnel, or
-directly without encryption. It can record packets for Wireshark. There are no rules yet.
+**Status:** The app sends the traffic of the phone through WireGuard tunnels, directly or
+nowhere, with rules by app and network. A live view shows all connections, and packets can be
+recorded for Wireshark.
 
 ## Planned
 
-- Several WireGuard tunnels at the same time
-- Rules by network (Wi-Fi, mobile data), destination IP/port, app and domain
-- One action per connection: direct, tunnel or block
-- Live view of connections with DNS and SNI, PCAP export
+- Different behavior at home and on the road
+- Rules by domain
 
 ## Technology
 

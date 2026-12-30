@@ -31,6 +31,12 @@ func newKey(t *testing.T) (private, public Key) {
 // startServer runs a WireGuard server at 10.9.0.1 that echoes TCP port 80.
 func startServer(t *testing.T, private, client Key) (port int, stop func()) {
 	t.Helper()
+	_, port, stop = startServerDevice(t, private, client)
+	return port, stop
+}
+
+func startServerDevice(t *testing.T, private, client Key) (inside *netDevice, port int, stop func()) {
+	t.Helper()
 	nd, err := newNetDevice([]netip.Prefix{netip.MustParsePrefix("10.9.0.1/24")}, 1420)
 	if err != nil {
 		t.Fatal(err)
@@ -61,10 +67,15 @@ func startServer(t *testing.T, private, client Key) (port int, stop func()) {
 			go func() { defer c.Close(); io.Copy(c, c) }()
 		}
 	}()
-	return port, func() { web.Close(); nd.Close(); dev.Close() }
+	return nd, port, func() { web.Close(); nd.Close(); dev.Close() }
 }
 
 func startTunnel(t *testing.T, private, server Key, endpoint string) *Tunnel {
+	t.Helper()
+	return startTunnelInside(t, nil, private, server, endpoint)
+}
+
+func startTunnelInside(t *testing.T, outer *Outer, private, server Key, endpoint string) *Tunnel {
 	t.Helper()
 	tun, err := Start(&Config{
 		PrivateKey: private,
@@ -74,7 +85,7 @@ func startTunnel(t *testing.T, private, server Key, endpoint string) *Tunnel {
 			PublicKey: server, Endpoint: endpoint,
 			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")},
 		}},
-	})
+	}, outer)
 	if err != nil {
 		t.Fatal(err)
 	}
