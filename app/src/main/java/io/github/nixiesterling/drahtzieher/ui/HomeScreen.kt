@@ -12,15 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts.StartActivityFo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -46,7 +43,7 @@ import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import kotlinx.coroutines.delay
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by VpnState.current.collectAsState()
     var denied by remember { mutableStateOf(false) }
@@ -68,40 +65,38 @@ fun HomeScreen() {
     val on = state as? VpnState.On
     val readings = on?.let { readings(it) }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-            Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+        Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
 
-            if (readings != null) {
-                Counters(readings)
-                Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
-                    Text(stringResource(R.string.stop))
-                }
-            } else {
-                Button(onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        start()
-                    }
-                }) {
-                    Text(stringResource(R.string.start))
-                }
+        if (readings != null) {
+            Counters(readings)
+            Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
+                Text(stringResource(R.string.stop))
             }
-            TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
-                // Restarts the core with the new choice, but only if it is running.
-                if (on != null) context.startForegroundService(TrafficService.startIntent(context))
-            })
-            Text(
-                stringResource(R.string.core_version, Mobile.version()),
-                style = MaterialTheme.typography.bodySmall,
-            )
+        } else {
+            Button(onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    start()
+                }
+            }) {
+                Text(stringResource(R.string.start))
+            }
         }
+        TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
+            // Restarts the core with the new choice, but only if it is running.
+            if (on != null) context.startForegroundService(TrafficService.startIntent(context))
+        })
+        Text(
+            stringResource(R.string.core_version, Mobile.version()),
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -159,7 +154,7 @@ private fun Counters(readings: Readings) {
 }
 
 @Composable
-private fun Counter(label: String, value: String) {
+internal fun Counter(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label)
         Text(value)

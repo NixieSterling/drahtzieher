@@ -72,6 +72,7 @@ type Engine struct {
 	link   *channel.Endpoint
 	loops  sync.WaitGroup
 	dns    atomic.Pointer[Resolver]
+	tap    atomic.Pointer[func([]byte)]
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
@@ -140,6 +141,22 @@ func (e *Engine) resolver() Resolver {
 	return Resolver{}
 }
 
+// SetTap calls tap with every packet to and from the phone, or stops doing so if
+// tap is nil. It may be called at any time. The packet is only valid during the call.
+func (e *Engine) SetTap(tap func(packet []byte)) {
+	if tap == nil {
+		e.tap.Store(nil)
+		return
+	}
+	e.tap.Store(&tap)
+}
+
+func (e *Engine) tapped(packet []byte) {
+	if tap := e.tap.Load(); tap != nil {
+		(*tap)(packet)
+	}
+}
+
 // Stats returns the current counters.
 func (e *Engine) Stats() Stats {
 	return Stats{
@@ -175,6 +192,7 @@ func (e *Engine) readDevice() {
 			return
 		}
 		packet := buf[:n]
+		e.tapped(packet)
 		protocol, ok := classify(packet)
 		if !ok {
 			continue
@@ -194,6 +212,7 @@ func (e *Engine) writeDevice() {
 			return
 		}
 		view := pkt.ToView()
+		e.tapped(view.AsSlice())
 		_, err := e.cfg.Device.Write(view.AsSlice())
 		view.Release()
 		pkt.DecRef()

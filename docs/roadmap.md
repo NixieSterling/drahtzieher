@@ -9,4 +9,4 @@ Each step is its own pull request.
 - [ ] 5. Rules by Wi-Fi and mobile network
 - [ ] 6. Live view, DNS/SNI, rules by domain
 - [ ] 7. Several tunnels at the same time
-- [ ] 8. PCAP export
+- [x] 8. PCAP export

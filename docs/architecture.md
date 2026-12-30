@@ -17,6 +17,7 @@ Inside the core:
 | `engine` | Accepts packets, turns them into connections and forwards them |
 | `outbound` | Direct connections to the network |
 | `wireguard` | Reads configurations and sends connections through a tunnel |
+| `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
 **Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
@@ -61,6 +62,15 @@ second gVisor network stack that turns connections back into packets.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
   Keystore. Error messages never contain values from a configuration.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
+
+## Packet capture
+
+The capture sees packets where Android hands them over, before they enter a tunnel. So it
+shows the real destinations, and the same packets no matter which way they leave the phone.
+Traffic that the apps encrypt themselves, such as HTTPS, stays encrypted.
+
+It is off by default, can be limited to IPv4 or IPv6, and ends with the VPN or at 100 MB.
+Recordings stay in the private storage of the app until the user shares or saves them.
 
 ## Why a custom core?
 

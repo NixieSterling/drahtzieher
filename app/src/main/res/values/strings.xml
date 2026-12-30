@@ -38,6 +38,26 @@
     <string name="sent">Sent</string>
     <string name="received">Received</string>
 
+    <string name="tab_vpn">VPN</string>
+    <string name="tab_capture">Capture</string>
+    <string name="capture_title">Packet capture</string>
+    <string name="capture_switch">Record packets</string>
+    <string name="capture_hint">Records the packets of all apps in a file for Wireshark. Unencrypted content is readable in it, so be careful who you share it with.</string>
+    <string name="capture_needs_vpn">Start the VPN first. Only then do packets run through this app.</string>
+    <string name="capture_full">Stopped: the file has reached 100 MB.</string>
+    <string name="capture_failed">Stopped: %1$s</string>
+    <string name="filter_all">IPv4 + IPv6</string>
+    <string name="filter_v4">IPv4 only</string>
+    <string name="filter_v6">IPv6 only</string>
+    <string name="packets_v4">IPv4 packets</string>
+    <string name="packets_v6">IPv6 packets</string>
+    <string name="file_size">File size</string>
+    <string name="recordings">Recordings</string>
+    <string name="no_recordings">None yet</string>
+    <string name="share">Share</string>
+    <string name="save">Save</string>
+    <string name="save_failed">Saving failed: %1$s</string>
+
     <string name="notification_channel">VPN status</string>
     <string name="notification_text">Traffic runs through Drahtzieher</string>
 </resources>

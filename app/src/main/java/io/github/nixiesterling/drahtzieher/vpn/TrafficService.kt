@@ -68,6 +68,7 @@ class TrafficService : VpnService() {
         val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
 
         val engine = Mobile.start(device.detachFd(), config)
+        CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()
         this.engine = engine
         followNetwork(engine)
@@ -104,6 +105,7 @@ class TrafficService : VpnService() {
     }
 
     private fun shutDown(state: VpnState) {
+        CaptureSession.stop()
         stopCore()
         VpnState.set(state)
         stopForeground(STOP_FOREGROUND_REMOVE)

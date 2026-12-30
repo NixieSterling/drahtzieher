@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -218,6 +219,30 @@ func TestLargeTransferWithHalfClose(t *testing.T) {
 		t.Errorf("stats = %+v", s)
 	}
 	waitFor(t, "connection to end", func() bool { return e.Stats().Active == 0 })
+}
+
+func TestTapSeesBothDirections(t *testing.T) {
+	p, e := start(t, internet{"udp 192.0.2.1:9000": echo})
+	var out, in atomic.Int32
+	e.SetTap(func(packet []byte) {
+		switch h := header.IPv4(packet); h.DestinationAddress().String() {
+		case "192.0.2.1":
+			out.Add(1)
+		case "198.18.53.1":
+			in.Add(1)
+		}
+	})
+	c, err := p.dial(t, "udp", "192.0.2.1:9000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	roundTrip(t, c, "hello")
+	e.SetTap(nil)
+	roundTrip(t, c, "hello")
+	if out.Load() != 1 || in.Load() != 1 {
+		t.Errorf("saw %d packets out and %d in, want 1 each", out.Load(), in.Load())
+	}
 }
 
 func TestRefusedConnection(t *testing.T) {
