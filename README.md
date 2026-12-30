@@ -5,7 +5,8 @@ traffic inspection and rule-based routing.
 
 The name is German for "wire puller": someone who pulls the strings behind the scenes.
 
-**Status:** App skeleton. There are no VPN features yet.
+**Status:** The app can carry all traffic of the phone and forwards it directly.
+There is no encryption yet.
 
 ## Planned
 

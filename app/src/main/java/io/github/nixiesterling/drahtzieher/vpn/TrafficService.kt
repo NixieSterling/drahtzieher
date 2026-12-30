@@ -1,0 +1,131 @@
+package io.github.nixiesterling.drahtzieher.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.IpPrefix
+import android.net.LinkProperties
+import android.net.Network
+import android.net.VpnService
+import android.os.Build
+import android.util.Log
+import io.github.nixiesterling.drahtzieher.MainActivity
+import io.github.nixiesterling.drahtzieher.R
+import io.github.nixiesterling.drahtzieher.core.mobile.Engine
+import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
+import java.net.InetAddress
+
+/** Receives the traffic of all apps from Android and hands it to the Go core. */
+class TrafficService : VpnService() {
+    private var engine: Engine? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    // Android also starts the service itself, for "always-on VPN" or after the
+    // process was killed. Those intents have no action of ours or are null.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            shutDown(VpnState.Off)
+            return START_NOT_STICKY
+        }
+        if (engine != null) return START_STICKY
+        return try {
+            startForeground(NOTIFICATION_ID, notification())
+            start()
+            START_STICKY
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start", e)
+            shutDown(VpnState.Failed(e.message ?: e.javaClass.simpleName))
+            START_NOT_STICKY
+        }
+    }
+
+    private fun start() {
+        val builder = Builder()
+            .setSession(getString(R.string.app_name))
+            .setMtu(Mobile.MTU.toInt())
+            .addAddress(Mobile.AddressV4, Mobile.PrefixV4.toInt())
+            .addAddress(Mobile.AddressV6, Mobile.PrefixV6.toInt())
+            .addRoute("0.0.0.0", 0)
+            .addRoute("::", 0)
+            .addDnsServer(Mobile.DNSAddress)
+            // Our own connections must bypass the VPN, or they would run in circles.
+            .addDisallowedApplication(packageName)
+            .setMetered(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Multicast finds devices in the Wi-Fi, such as TVs and printers.
+            builder.excludeRoute(IpPrefix(InetAddress.getByName("224.0.0.0"), 4))
+            builder.excludeRoute(IpPrefix(InetAddress.getByName("ff00::"), 8))
+        }
+        val device = checkNotNull(builder.establish()) { getString(R.string.not_prepared) }
+
+        val engine = Mobile.start(device.detachFd())
+        this.engine = engine
+        followNetwork(engine)
+        VpnState.set(VpnState.On(engine))
+    }
+
+    /** Keeps the core informed about the DNS servers of the current network. */
+    private fun followNetwork(engine: Engine) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                val servers = properties.dnsServers
+                    .filterNot { it.isLinkLocalAddress }
+                    .mapNotNull { it.hostAddress }
+                engine.setDNS(servers.joinToString(","))
+            }
+        }
+        // This app bypasses the VPN, so its default network is the real one.
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+        networkCallback = callback
+    }
+
+    private fun shutDown(state: VpnState) {
+        networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        networkCallback = null
+        engine?.stop()
+        engine = null
+        VpnState.set(state)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** The user switched the VPN off in the settings or started another one. */
+    override fun onRevoke() = shutDown(VpnState.Off)
+
+    override fun onDestroy() {
+        if (engine != null) shutDown(VpnState.Off)
+        super.onDestroy()
+    }
+
+    private fun notification(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(this, 0, stopIntent(this), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentText(getString(R.string.notification_text))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "TrafficService"
+        private const val ACTION_STOP = "io.github.nixiesterling.drahtzieher.STOP"
+        private const val CHANNEL_ID = "vpn"
+        private const val NOTIFICATION_ID = 1
+
+        fun startIntent(context: Context) = Intent(context, TrafficService::class.java)
+
+        fun stopIntent(context: Context) = startIntent(context).setAction(ACTION_STOP)
+    }
+}

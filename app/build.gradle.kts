@@ -17,9 +17,12 @@ android {
     defaultConfig {
         applicationId = "io.github.nixiesterling.drahtzieher"
         minSdk = 29
-        targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // From 37 on, Android blocks connections to the local network unless the user
+        // grants another permission. That would break them for every app behind the VPN.
+        //noinspection OldTargetApi
+        targetSdk = 36
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {

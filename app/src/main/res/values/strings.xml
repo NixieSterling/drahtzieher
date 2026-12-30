@@ -2,4 +2,20 @@
 <resources>
     <string name="app_name">Drahtzieher</string>
     <string name="core_version">Network core %1$s</string>
+
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="status_off">Off</string>
+    <string name="status_on">On – all traffic goes direct, without encryption</string>
+    <string name="status_failed">Could not start: %1$s</string>
+    <string name="permission_denied">Android needs your permission to set up the VPN</string>
+    <string name="not_prepared">the VPN permission is missing</string>
+
+    <string name="connections">Connections</string>
+    <string name="connections_value">%1$d active, %2$d total</string>
+    <string name="sent">Sent</string>
+    <string name="received">Received</string>
+
+    <string name="notification_channel">VPN status</string>
+    <string name="notification_text">Traffic runs through Drahtzieher</string>
 </resources>
