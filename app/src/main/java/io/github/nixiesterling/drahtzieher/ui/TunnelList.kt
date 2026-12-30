@@ -145,7 +145,7 @@ private fun detail(tunnel: Tunnel): String {
 }
 
 @Composable
-private fun Choice(
+internal fun Choice(
     title: String,
     detail: String,
     selected: Boolean,

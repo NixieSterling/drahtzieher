@@ -21,6 +21,10 @@ const (
 	dialTimeout = 15 * time.Second
 	// How often to check whether a server has to be looked up again.
 	checkInterval = 20 * time.Second
+	// The same while a server is unknown or has never answered. The pause
+	// doubles each time to save power.
+	minRetry = 5 * time.Second
+	maxRetry = time.Minute
 	// WireGuard renews its keys every two minutes while data flows, so an
 	// older handshake means the server does not answer.
 	staleHandshake = 3 * time.Minute
@@ -38,6 +42,8 @@ type Status struct {
 	Sent, Received int64
 	// Waiting means a server has not answered yet, or has stopped answering.
 	Waiting bool
+	// NotFound means the name of a server could not be looked up.
+	NotFound bool
 }
 
 // Tunnel is a running WireGuard tunnel.
@@ -47,11 +53,11 @@ type Tunnel struct {
 	net    *netDevice
 	dev    *device.Device
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wake   chan struct{}
-	loop   sync.WaitGroup
-	silent atomic.Bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wake             chan struct{}
+	loop             sync.WaitGroup
+	silent, notFound atomic.Bool
 }
 
 // Start sets up the tunnel. It does not wait for the servers: until they
@@ -141,6 +147,7 @@ func (t *Tunnel) Status() Status {
 		s.Received += p.Received
 	}
 	s.Waiting = s.LastHandshake.IsZero() || t.silent.Load() && time.Since(s.LastHandshake) > staleHandshake
+	s.NotFound = t.notFound.Load()
 	return s
 }
 
@@ -161,17 +168,24 @@ func (t *Tunnel) followServers() {
 	found := make([]bool, len(t.cfg.Peers))
 	sentBefore := make([]int64, len(t.cfg.Peers))
 	networkChanged := false
+	pause := minRetry
 	for {
 		status := t.peerStatus()
-		missing, anySilent := false, false
+		missing, anySilent, unanswered := false, false, false
 		for i, p := range t.cfg.Peers {
 			s := status[p.PublicKey]
-			silent := s.Sent > sentBefore[i] && time.Since(s.LastHandshake) > staleHandshake
+			// Before the first answer, always try the next address: packets to
+			// an unreachable one, such as IPv6 in an IPv4 network, do not even
+			// count as sent.
+			never := s.LastHandshake.IsZero()
+			silent := never || s.Sent > sentBefore[i] && time.Since(s.LastHandshake) > staleHandshake
+			unanswered = unanswered || never
 			sentBefore[i] = s.Sent
 			anySilent = anySilent || silent
 			if !found[i] || silent || networkChanged {
 				if t.updateEndpoint(p, attempts[i]) {
 					found[i] = true
+					t.contact(p)
 				}
 				attempts[i]++
 			}
@@ -179,17 +193,19 @@ func (t *Tunnel) followServers() {
 		}
 		networkChanged = false
 		t.silent.Store(anySilent)
+		t.notFound.Store(missing)
 
-		// Without an address nothing works at all, so retry sooner.
 		var retry <-chan time.Time
-		if missing {
-			retry = time.After(3 * time.Second)
+		if unanswered {
+			retry = time.After(pause)
+			pause = min(2*pause, maxRetry)
 		}
 		select {
 		case <-t.ctx.Done():
 			return
 		case <-t.wake:
 			networkChanged = true
+			pause = minRetry
 			if err := t.dev.BindUpdate(); err != nil {
 				log.Printf("wireguard: reopen socket: %v", err)
 			}
@@ -199,6 +215,14 @@ func (t *Tunnel) followServers() {
 		if networkChanged {
 			t.dev.SendKeepalivesToPeersWithCurrentKeypair()
 		}
+	}
+}
+
+// contact makes WireGuard greet the server. It would otherwise wait for the
+// first data, and until then nobody could tell whether the tunnel works.
+func (t *Tunnel) contact(p Peer) {
+	if peer := t.dev.LookupPeer(device.NoisePublicKey(p.PublicKey)); peer != nil {
+		peer.SendKeepalive()
 	}
 }
 
@@ -268,4 +292,9 @@ func parseStatus(settings string) map[Key]Status {
 		peers[current] = s
 	}
 	return peers
+}
+
+// Route returns the way DialContext takes to addr.
+func (t *Tunnel) Route(addr netip.Addr) Route {
+	return t.cfg.Route(addr)
 }

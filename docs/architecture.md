@@ -17,6 +17,7 @@ Inside the core:
 | `engine` | Accepts packets, turns them into connections and forwards them |
 | `outbound` | Direct connections to the network |
 | `wireguard` | Reads configurations and sends connections through a tunnel |
+| `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
 **Available today:** the user picks one tunnel or "Direct" for all TCP and UDP
@@ -29,7 +30,8 @@ stack that runs inside the app and plays the remote side of every connection. Fo
 one, the engine opens a real connection to the destination and copies the data across.
 
 - **DNS:** The phone sees the virtual server `198.18.53.2`. The engine passes queries on
-  to the DNS servers of the current network, so switching networks just works.
+  to the servers chosen in the DNS tab. By default those are the servers of the tunnel, or
+  else those of the current network, so switching networks just works.
 - **No loops:** The app excludes itself from the VPN. Otherwise its own connections
   would end up in the engine again.
 - **Ping does not work:** ICMP is dropped. gVisor would answer pings itself and make
@@ -54,13 +56,35 @@ second gVisor network stack that turns connections back into packets.
   direct, as with WireGuard on other systems.
 - **No silent leaks:** If the server does not answer, its traffic is blocked. If a tunnel
   takes (nearly) all IPv4 traffic but does not mention IPv6, IPv6 is blocked, and vice versa.
-- **DNS:** Queries go to the servers in the configuration. Without any, they go to the
-  servers of the current network, outside of the tunnel. The app points that out.
+- **DNS:** Queries go to the servers in the configuration, unless the user chose others in
+  the DNS tab. Without any, they go to the servers of the current network, outside of the tunnel. The app points that out.
 - **Changing server addresses:** The core looks the server up again when the network
   changes or the server stops answering.
 - **Private keys:** `TunnelStore` encrypts configurations with a key from the Android
   Keystore. Error messages never contain values from a configuration.
 - **Ignored settings:** `PostUp` and other wg-quick options for computers have no effect.
+
+## Live view
+
+The engine keeps a log of the last 1000 connections. It exists only in memory and is gone
+when the VPN stops or restarts.
+
+- **App:** Android tells the active VPN app who owns a connection (`ConnectionOwner`).
+  Android looks up names on behalf of the apps, so DNS queries may belong to the system.
+- **Domain:** Taken from the start of a TLS or HTTP connection if possible. Otherwise it is
+  the name whose DNS answer last contained the address. That is a good guess, but several
+  names can share an address.
+- **Nothing is decrypted:** TLS sends the server name in plain text. Encrypted Client Hello
+  hides it, and then the view shows a substitute name.
+
+## Packet capture
+
+The capture sees packets where Android hands them over, before they enter a tunnel. So it
+shows the real destinations, and the same packets no matter which way they leave the phone.
+Traffic that the apps encrypt themselves, such as HTTPS, stays encrypted.
+
+It is off by default, can be limited to IPv4 or IPv6, and ends with the VPN or at 100 MB.
+Recordings stay in the private storage of the app until the user shares or saves them.
 
 ## Why a custom core?
 

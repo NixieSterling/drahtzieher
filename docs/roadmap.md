@@ -7,6 +7,7 @@ Each step is its own pull request.
 - [x] 3. One WireGuard tunnel
 - [ ] 4. Rules by destination IP, port and app
 - [ ] 5. Rules by Wi-Fi and mobile network
-- [ ] 6. Live view, DNS/SNI, rules by domain
+- [x] 6. Live view with app and domain (DNS/SNI)
 - [ ] 7. Several tunnels at the same time
-- [ ] 8. PCAP export
+- [x] 8. PCAP export
+- [ ] 9. Rules by domain

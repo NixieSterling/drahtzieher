@@ -8,6 +8,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -220,6 +223,30 @@ func TestLargeTransferWithHalfClose(t *testing.T) {
 	waitFor(t, "connection to end", func() bool { return e.Stats().Active == 0 })
 }
 
+func TestTapSeesBothDirections(t *testing.T) {
+	p, e := start(t, internet{"udp 192.0.2.1:9000": echo})
+	var out, in atomic.Int32
+	e.SetTap(func(packet []byte) {
+		switch h := header.IPv4(packet); h.DestinationAddress().String() {
+		case "192.0.2.1":
+			out.Add(1)
+		case "198.18.53.1":
+			in.Add(1)
+		}
+	})
+	c, err := p.dial(t, "udp", "192.0.2.1:9000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	roundTrip(t, c, "hello")
+	e.SetTap(nil)
+	roundTrip(t, c, "hello")
+	if out.Load() != 1 || in.Load() != 1 {
+		t.Errorf("saw %d packets out and %d in, want 1 each", out.Load(), in.Load())
+	}
+}
+
 func TestRefusedConnection(t *testing.T) {
 	p, _ := start(t, internet{})
 	began := time.Now()
@@ -248,6 +275,54 @@ func TestDNSFallsBackToNextServer(t *testing.T) {
 			t.Errorf("%s: got %q", network, got)
 		}
 	}
+}
+
+func TestEarlyQueryWaitsForServers(t *testing.T) {
+	p, e := start(t, internet{})
+	time.AfterFunc(200*time.Millisecond, func() {
+		e.SetResolver(Resolver{Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Dialer: internet{"udp 192.0.2.53:53": echo}})
+	})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := roundTrip(t, c, "query"); got != "query" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestDNSStatsExplainFailures(t *testing.T) {
+	p, e := start(t, internet{})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("query"))
+	waitFor(t, "failure", func() bool { return e.DNSStats().Failed == 1 })
+	if s := e.DNSStats(); s.LastError != errNoDNS || s.Answered != 0 {
+		t.Errorf("stats = %+v", s)
+	}
+}
+
+// The app relies on recognizing this case, so the cause must survive.
+func TestDNSStatsKeepPermissionError(t *testing.T) {
+	p, e := start(t, internet{})
+	e.SetResolver(Resolver{Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Dialer: forbidden{}})
+	c, err := p.dial(t, "udp", "198.18.53.2:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("query"))
+	waitFor(t, "failure", func() bool { return errors.Is(e.DNSStats().LastError, os.ErrPermission) })
+}
+
+type forbidden struct{}
+
+func (forbidden) DialContext(context.Context, string, string) (net.Conn, error) {
+	return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("socket", syscall.EPERM)}
 }
 
 func TestVirtualDNSOffersOnlyDNS(t *testing.T) {

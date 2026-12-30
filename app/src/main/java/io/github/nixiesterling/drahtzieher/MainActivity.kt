@@ -8,7 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import io.github.nixiesterling.drahtzieher.ui.HomeScreen
+import io.github.nixiesterling.drahtzieher.ui.AppScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = darkBars, navigationBarStyle = darkBars)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                HomeScreen()
+                AppScreen()
             }
         }
     }

@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -33,6 +34,8 @@ const (
 	maxPendingTCP = 2048
 	// Packets queued on their way to the phone.
 	queueSize = 1024
+	// How long a query waits for the first DNS servers.
+	resolverWait = 2 * time.Second
 )
 
 // Dialer opens the outgoing side of a connection.
@@ -49,6 +52,11 @@ type Config struct {
 	// VirtualDNS is the DNS server the phone sees. The engine forwards
 	// queries to the resolver set with SetResolver.
 	VirtualDNS netip.Addr
+	// Owner returns the UID of the app that opened a connection from local to
+	// remote, or UnknownOwner. It may be nil and may be slow.
+	Owner func(protocol string, local, remote netip.AddrPort) int
+	// Route names the way to an address for display. It may be nil.
+	Route func(netip.Addr) string
 }
 
 // Resolver names the DNS servers that answer queries, and the way to them.
@@ -63,6 +71,13 @@ type Stats struct {
 	Sent, Received int64
 }
 
+// DNSStats counts the queries sent to VirtualDNS.
+type DNSStats struct {
+	Answered, Failed int64
+	// LastError is the reason of the most recent failure.
+	LastError error
+}
+
 // Engine forwards traffic until it is closed.
 type Engine struct {
 	cfg    Config
@@ -72,9 +87,14 @@ type Engine struct {
 	link   *channel.Endpoint
 	loops  sync.WaitGroup
 	dns    atomic.Pointer[Resolver]
+	tap    atomic.Pointer[func([]byte)]
+	log    *connectionLog
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
+
+	dnsAnswered, dnsFailed atomic.Int64
+	dnsError               atomic.Pointer[error]
 }
 
 // New starts forwarding. The engine owns cfg.Device, even if New fails.
@@ -83,7 +103,7 @@ func New(cfg Config) (*Engine, error) {
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), "")}
+	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), ""), log: newConnectionLog()}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	if err := e.configureStack(); err != nil {
 		e.cancel()
@@ -133,11 +153,34 @@ func (e *Engine) SetResolver(r Resolver) {
 	e.dns.Store(&r)
 }
 
+// resolver waits a moment if there are no servers. Apps send queries as soon as
+// the VPN starts, but Android reports the servers of the network a bit later.
 func (e *Engine) resolver() Resolver {
-	if r := e.dns.Load(); r != nil {
-		return *r
+	for deadline := time.Now().Add(resolverWait); ; {
+		if r := e.dns.Load(); r != nil && len(r.Servers) > 0 {
+			return *r
+		}
+		if time.Now().After(deadline) || e.ctx.Err() != nil {
+			return Resolver{}
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return Resolver{}
+}
+
+// SetTap calls tap with every packet to and from the phone, or stops doing so if
+// tap is nil. It may be called at any time. The packet is only valid during the call.
+func (e *Engine) SetTap(tap func(packet []byte)) {
+	if tap == nil {
+		e.tap.Store(nil)
+		return
+	}
+	e.tap.Store(&tap)
+}
+
+func (e *Engine) tapped(packet []byte) {
+	if tap := e.tap.Load(); tap != nil {
+		(*tap)(packet)
+	}
 }
 
 // Stats returns the current counters.
@@ -148,6 +191,20 @@ func (e *Engine) Stats() Stats {
 		Sent:     e.sent.Load(),
 		Received: e.received.Load(),
 	}
+}
+
+// Connections returns up to limit recent connections, newest first.
+func (e *Engine) Connections(limit int) []Connection {
+	return e.log.latest(limit)
+}
+
+// DNSStats returns the current DNS counters.
+func (e *Engine) DNSStats() DNSStats {
+	s := DNSStats{Answered: e.dnsAnswered.Load(), Failed: e.dnsFailed.Load()}
+	if err := e.dnsError.Load(); err != nil {
+		s.LastError = *err
+	}
+	return s
 }
 
 // Done is closed when the engine stops, including when the device fails.
@@ -175,6 +232,7 @@ func (e *Engine) readDevice() {
 			return
 		}
 		packet := buf[:n]
+		e.tapped(packet)
 		protocol, ok := classify(packet)
 		if !ok {
 			continue
@@ -194,6 +252,7 @@ func (e *Engine) writeDevice() {
 			return
 		}
 		view := pkt.ToView()
+		e.tapped(view.AsSlice())
 		_, err := e.cfg.Device.Write(view.AsSlice())
 		view.Release()
 		pkt.DecRef()

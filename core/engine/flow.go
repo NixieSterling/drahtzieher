@@ -38,19 +38,49 @@ func destination(id stack.TransportEndpointID) netip.AddrPort {
 	return netip.AddrPortFrom(addr.Unmap(), id.LocalPort)
 }
 
+// source is the app's side of a connection.
+func source(id stack.TransportEndpointID) netip.AddrPort {
+	addr, _ := netip.AddrFromSlice(id.RemoteAddress.AsSlice())
+	return netip.AddrPortFrom(addr.Unmap(), id.RemotePort)
+}
+
+// record adds a connection to the log and finds out in the background which app
+// it belongs to. That has to start while the connection exists.
+func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
+	src, dst := source(id), destination(id)
+	route := ""
+	if e.cfg.Route != nil && dst.Addr() != e.cfg.VirtualDNS {
+		route = e.cfg.Route(dst.Addr())
+	}
+	entry := e.log.add(protocol, dst, route)
+	if e.cfg.Owner == nil {
+		close(entry.owned)
+		return entry
+	}
+	go func() {
+		defer close(entry.owned)
+		entry.setOwner(e.cfg.Owner(protocol, src, dst))
+	}()
+	return entry
+}
+
 func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	dst := destination(r.ID())
+	entry := e.record("TCP", r.ID())
 
 	// Connect outside first. If that fails, the app gets an honest refusal
 	// instead of a connection that breaks right away.
 	remote, err := e.dialTCP(dst)
 	if err != nil {
+		entry.failed(err)
+		entry.awaitOwner()
 		r.Complete(true)
 		return
 	}
 	var wq waiter.Queue
 	ep, tcpErr := r.CreateEndpoint(&wq)
 	if tcpErr != nil {
+		entry.failed(errors.New(tcpErr.String()))
 		r.Complete(true)
 		remote.Close()
 		return
@@ -58,7 +88,7 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	r.Complete(false)
 	ep.SocketOptions().SetKeepAlive(true)
 
-	e.relay(gonet.NewTCPConn(&wq, ep), remote, 0)
+	e.relay(entry, gonet.NewTCPConn(&wq, ep), remote, 0)
 }
 
 func (e *Engine) dialTCP(dst netip.AddrPort) (net.Conn, error) {
@@ -96,21 +126,23 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 	}
 	local := gonet.NewUDPConn(&wq, ep)
 	if isDNS {
-		go e.serveDNS(local)
+		go e.serveDNS(local, r.ID())
 		return
 	}
+	entry := e.record("UDP", r.ID())
 	go func() {
 		remote, err := e.cfg.Dialer.DialContext(e.ctx, "udp", dst.String())
 		if err != nil {
+			entry.failed(err)
 			local.Close()
 			return
 		}
-		e.relay(local, remote, udpIdleTimeout)
+		e.relay(entry, local, remote, udpIdleTimeout)
 	}()
 }
 
 // serveDNS answers the queries of one app socket.
-func (e *Engine) serveDNS(local net.Conn) {
+func (e *Engine) serveDNS(local net.Conn, id stack.TransportEndpointID) {
 	defer e.track()()
 	defer context.AfterFunc(e.ctx, func() { local.Close() })()
 	defer local.Close()
@@ -124,12 +156,25 @@ func (e *Engine) serveDNS(local net.Conn) {
 		}
 		query := append([]byte(nil), buf[:n]...)
 		e.sent.Add(int64(n))
+		entry := e.record("DNS", id)
+		entry.sent.Add(int64(n))
+		name := queryName(query)
+		entry.setDomain(name)
 		go func() {
 			answer, err := e.exchangeDNS(query)
 			if err != nil {
+				e.dnsFailed.Add(1)
+				e.dnsError.Store(&err)
+				entry.failed(err)
 				return
 			}
+			e.dnsAnswered.Add(1)
 			e.received.Add(int64(len(answer)))
+			entry.received.Add(int64(len(answer)))
+			entry.ended()
+			if name != "" {
+				e.log.learnNames(name, answerAddrs(answer))
+			}
 			local.Write(answer)
 		}()
 	}
@@ -155,7 +200,8 @@ func (e *Engine) askDNS(dialer Dialer, server netip.Addr, query []byte) ([]byte,
 		return nil, err
 	}
 	defer conn.Close()
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	defer context.AfterFunc(e.ctx, func() { conn.Close() })()
+	conn.SetDeadline(time.Now().Add(dnsTimeout))
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
 	}
@@ -173,8 +219,10 @@ func (e *Engine) track() func() {
 
 // relay copies data both ways until both sides are done. With idle > 0 it also
 // ends once neither side has sent anything for that long.
-func (e *Engine) relay(local, remote net.Conn, idle time.Duration) {
+func (e *Engine) relay(entry *entry, local, remote net.Conn, idle time.Duration) {
 	defer e.track()()
+	entry.opened()
+	defer entry.ended()
 	closeBoth := func() { local.Close(); remote.Close() }
 	defer closeBoth()
 	defer context.AfterFunc(e.ctx, closeBoth)()
@@ -182,8 +230,23 @@ func (e *Engine) relay(local, remote net.Conn, idle time.Duration) {
 	r := &relayState{idle: idle}
 	r.touch(local, remote)
 	var wg sync.WaitGroup
-	wg.Go(func() { r.copy(remote, local, &e.sent) })
-	wg.Go(func() { r.copy(local, remote, &e.received) })
+	var sniff sniffer
+	sniff.done = entry.info.Protocol != "TCP"
+	wg.Go(func() {
+		r.copy(remote, local, func(data []byte) {
+			e.sent.Add(int64(len(data)))
+			entry.sent.Add(int64(len(data)))
+			if name := sniff.feed(data); name != "" {
+				entry.setDomain(name)
+			}
+		})
+	})
+	wg.Go(func() {
+		r.copy(local, remote, func(data []byte) {
+			e.received.Add(int64(len(data)))
+			entry.received.Add(int64(len(data)))
+		})
+	})
 	wg.Wait()
 }
 
@@ -206,13 +269,13 @@ func (r *relayState) touch(conns ...net.Conn) {
 	}
 }
 
-func (r *relayState) copy(dst, src net.Conn, counter *atomic.Int64) {
+func (r *relayState) copy(dst, src net.Conn, seen func(data []byte)) {
 	buf := buffers.Get().(*[]byte)
 	defer buffers.Put(buf)
 	for {
 		n, err := src.Read(*buf)
 		if n > 0 {
-			counter.Add(int64(n))
+			seen((*buf)[:n])
 			if _, werr := dst.Write((*buf)[:n]); werr != nil {
 				src.Close()
 				dst.Close()

@@ -2,8 +2,12 @@ package io.github.nixiesterling.drahtzieher.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.provider.Settings
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,15 +16,13 @@ import androidx.activity.result.contract.ActivityResultContracts.StartActivityFo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,7 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
-import io.github.nixiesterling.drahtzieher.core.mobile.Engine
+import io.github.nixiesterling.drahtzieher.core.mobile.DNSStatus
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.core.mobile.Stats
 import io.github.nixiesterling.drahtzieher.core.mobile.TunnelStatus
@@ -47,7 +49,7 @@ import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import kotlinx.coroutines.delay
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by VpnState.current.collectAsState()
     var denied by remember { mutableStateOf(false) }
@@ -67,52 +69,74 @@ fun HomeScreen() {
     val notificationPermission = rememberLauncherForActivityResult(RequestPermission()) { start() }
 
     val on = state as? VpnState.On
-    val readings = on?.let { readings(it.engine) }
+    val readings = on?.let { readings(it) }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-            Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+        Text(statusText(state, readings, denied), textAlign = TextAlign.Center)
 
-            if (readings != null) {
-                Counters(readings)
-                Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
-                    Text(stringResource(R.string.stop))
-                }
-            } else {
-                Button(onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        start()
-                    }
-                }) {
-                    Text(stringResource(R.string.start))
-                }
+        if (readings != null) Problem(readings.dns)
+        if (readings != null) {
+            Counters(readings)
+            Button(onClick = { context.startService(TrafficService.stopIntent(context)) }) {
+                Text(stringResource(R.string.stop))
             }
-            TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
-                // Restarts the core with the new choice, but only if it is running.
-                if (on != null) context.startForegroundService(TrafficService.startIntent(context))
-            })
-            Text(
-                stringResource(R.string.core_version, Mobile.version()),
-                style = MaterialTheme.typography.bodySmall,
-            )
+        } else {
+            Button(onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    start()
+                }
+            }) {
+                Text(stringResource(R.string.start))
+            }
+        }
+        TunnelList(remember { TunnelStore(context) }, onSelectionChanged = {
+            // Restarts the core with the new choice, but only if it is running.
+            if (on != null) context.startForegroundService(TrafficService.startIntent(context))
+        })
+        Text(
+            stringResource(R.string.core_version, Mobile.version()),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** Points out why nothing works, if DNS shows it. */
+@Composable
+private fun Problem(dns: DNSStatus) {
+    val context = LocalContext.current
+    // Some Android versions, such as GrapheneOS, let users deny network access.
+    val forbidden = dns.forbidden ||
+        context.checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED
+    if (!forbidden && (dns.failed == 0L || dns.answered > 0)) return
+    Text(
+        stringResource(if (forbidden) R.string.network_forbidden else R.string.dns_not_working),
+        color = MaterialTheme.colorScheme.error,
+        textAlign = TextAlign.Center,
+    )
+    if (forbidden) {
+        OutlinedButton(onClick = {
+            val settings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            context.startActivity(settings.setData(Uri.fromParts("package", context.packageName, null)))
+        }) {
+            Text(stringResource(R.string.open_settings))
         }
     }
 }
 
 /** What the core reports once per second. */
-private class Readings(val stats: Stats, val tunnel: TunnelStatus?)
+private class Readings(val stats: Stats, val tunnel: TunnelStatus?, val dns: DNSStatus)
 
 @Composable
-private fun readings(engine: Engine): Readings {
-    fun read() = Readings(engine.stats(), engine.tunnelStatus())
-    val readings by key(engine) {
+private fun readings(state: VpnState.On): Readings {
+    fun read() = Readings(state.engine.stats(), state.engine.tunnelStatus(), state.engine.dnsStatus())
+    val readings by key(state) {
         produceState(read()) {
             while (true) {
                 delay(1000)
@@ -127,7 +151,9 @@ private fun readings(engine: Engine): Readings {
 private fun statusText(state: VpnState, readings: Readings?, denied: Boolean): String = when (state) {
     is VpnState.On -> when {
         state.tunnel == null -> stringResource(R.string.status_direct)
+        readings?.tunnel?.notFound == true -> stringResource(R.string.status_not_found, state.tunnel)
         readings?.tunnel?.waiting == true -> stringResource(R.string.status_waiting, state.tunnel)
+        readings?.tunnel?.noData == true -> stringResource(R.string.status_no_data, state.tunnel)
         else -> stringResource(R.string.status_tunnel, state.tunnel)
     }
     is VpnState.Failed -> stringResource(R.string.status_failed, state.reason)
@@ -158,7 +184,7 @@ private fun Counters(readings: Readings) {
 }
 
 @Composable
-private fun Counter(label: String, value: String) {
+internal fun Counter(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label)
         Text(value)
