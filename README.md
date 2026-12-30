@@ -6,8 +6,10 @@ traffic inspection and rule-based routing.
 The name is German for "wire puller": someone who pulls the strings behind the scenes.
 
 **Status:** The app sends the traffic of the phone through WireGuard tunnels, directly or
-nowhere, with rules by app, network and domain. Profiles can change with the Wi-Fi. A live view shows all connections, and packets can be
+nowhere, with rules by app and network. Profiles can change with the Wi-Fi. A live view shows all connections, and packets can be
 recorded for Wireshark.
+
+See the [user guide](docs/guide.md) for how to use it.
 
 ## Technology
 
@@ -30,3 +32,10 @@ scripts/build-core.sh
 
 The APK ends up in `app/build/outputs/apk/debug/`. Every run under *Actions* on GitHub
 also has an APK attached.
+
+## License
+
+Copyright 2026 NixieSterling. Drahtzieher is free software under the
+[Apache License 2.0](LICENSE). The libraries in the app are listed with their licenses in
+[licenses.txt](app/src/main/assets/licenses.txt), which the app also shows. Update that file
+when a library is added or removed.

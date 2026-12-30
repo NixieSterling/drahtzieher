@@ -48,6 +48,10 @@ func newPhone(t *testing.T) *phone {
 		}),
 		link: channel.New(1024, testMTU, ""),
 	}
+	recovery := tcpip.TCPRecovery(0) // as in the engine, or uploads stall
+	if err := p.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+		t.Fatal(err)
+	}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if err := p.stack.CreateNIC(1, p.link); err != nil {
 		t.Fatal(err)

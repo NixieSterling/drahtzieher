@@ -23,7 +23,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.13.0"
+const version = "0.14.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -160,12 +160,11 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 	}
 	var err error
 	e.engine, err = engine.New(engine.Config{
-		Device:      vpn,
-		MTU:         MTU,
-		VirtualDNS:  netip.MustParseAddr(DNSAddress),
-		Owner:       ownerFunc(owners),
-		Decide:      e.decide,
-		UsesDomains: func() bool { return e.rules.Load().routes.HasDomains() },
+		Device:     vpn,
+		MTU:        MTU,
+		VirtualDNS: netip.MustParseAddr(DNSAddress),
+		Owner:      ownerFunc(owners),
+		Decide:     e.decide,
 	})
 	if err != nil {
 		e.closeTunnels()

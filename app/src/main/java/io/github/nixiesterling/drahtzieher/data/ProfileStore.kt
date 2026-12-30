@@ -19,12 +19,10 @@ sealed interface Place {
     data object Mobile : Place
 }
 
-/** Which profile belongs to which network. */
-data class Assignments(val wifis: Map<String, Long>, val otherWifi: Long, val mobile: Long) {
-    fun profileFor(place: Place): Long = when (place) {
-        is Place.Wifi -> wifis[place.name] ?: otherWifi
-        Place.Mobile -> mobile
-    }
+/** Which profile belongs to which Wi-Fi. */
+data class Assignments(val wifis: Map<String, Long>) {
+    /** Everywhere but in the known Wi-Fis, that is the default profile. */
+    fun profileFor(place: Place): Long = (place as? Place.Wifi)?.let { wifis[it.name] } ?: ProfileStore.DEFAULT_PROFILE
 }
 
 /** The profiles, and when to use them. Tunnels themselves are the same in all profiles. */
@@ -50,16 +48,10 @@ class ProfileStore(context: Context) {
             wifis = preferences.all.entries
                 .filter { it.key.startsWith(WIFI) }
                 .associate { (key, id) -> key.removePrefix(WIFI) to id as Long },
-            otherWifi = preferences.getLong(OTHER_WIFI, DEFAULT_PROFILE),
-            mobile = preferences.getLong(MOBILE, DEFAULT_PROFILE),
         )
 
     /** Uses the profile [id] in the Wi-Fi [name], or forgets the Wi-Fi if it is null. */
     fun assignWifi(name: String, id: Long?) = change { if (id == null) remove(WIFI + name) else putLong(WIFI + name, id) }
-
-    fun assignOtherWifi(id: Long) = change { putLong(OTHER_WIFI, id) }
-
-    fun assignMobile(id: Long) = change { putLong(MOBILE, id) }
 
     /** Adds a profile that starts with the settings of the active one. */
     fun add(name: String): Long {
@@ -86,10 +78,10 @@ class ProfileStore(context: Context) {
         require(id != DEFAULT_PROFILE)
         change {
             putString(PROFILES, encodeProfiles(profiles.filter { it.id != id }))
-            // Wi-Fis are forgotten. They become like all others.
+            // Its Wi-Fis are forgotten.
             for ((key, value) in preferences.all) {
                 if (value == id && key.startsWith(WIFI)) remove(key)
-                if (value == id && key in listOf(ACTIVE, OTHER_WIFI, MOBILE)) putLong(key, DEFAULT_PROFILE)
+                if (value == id && key == ACTIVE) putLong(key, DEFAULT_PROFILE)
             }
         }
         for (settings in listOf("rules", "routes", "dns", "selection")) {
@@ -111,8 +103,6 @@ class ProfileStore(context: Context) {
         private const val AUTOMATIC = "automatic"
         private const val LAST_ID = "lastId"
         private const val WIFI = "wifi:"
-        private const val OTHER_WIFI = "otherWifi"
-        private const val MOBILE = "mobile"
 
         private val mutableVersion = MutableStateFlow(0)
 

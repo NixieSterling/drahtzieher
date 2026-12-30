@@ -57,13 +57,9 @@ type Config struct {
 	// Owner returns the UID of the app that opened a connection from local to
 	// remote, or UnknownOwner. It may be nil and may be slow.
 	Owner func(protocol string, local, remote netip.AddrPort) int
-	// Decide picks the way for a connection of the app owner to remote. The domain
-	// is empty if it is unknown. The name is for display and tells ways apart.
-	// Call Reconsider when it starts to decide differently.
-	Decide func(owner int, remote netip.Addr, domain string) (way Dialer, name string)
-	// UsesDomains reports whether Decide currently looks at the domain. If it may,
-	// the engine takes more trouble to find it out. It may be nil.
-	UsesDomains func() bool
+	// Decide picks the way for a connection of the app owner to remote. The name
+	// is for display. Call Reconsider when it starts to decide differently.
+	Decide func(owner int, remote netip.Addr) (way Dialer, name string)
 }
 
 // Resolver names the DNS servers that answer queries, and the way to them.
@@ -152,6 +148,12 @@ func (e *Engine) configureStack() error {
 	sack := tcpip.TCPSACKEnabled(true)
 	if err := e.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
 		return fmt.Errorf("enable TCP SACK: %v", err)
+	}
+	// With RACK, gVisor sometimes takes minutes to recover from a burst of lost
+	// packets. Without it, SACK alone does the job.
+	recovery := tcpip.TCPRecovery(0)
+	if err := e.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+		return fmt.Errorf("disable TCP RACK: %v", err)
 	}
 	moderate := tcpip.TCPModerateReceiveBufferOption(true)
 	if err := e.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); err != nil {
@@ -258,16 +260,16 @@ func (e *Engine) endIfRerouted(entry *entry) {
 	if hangUp == nil || c.Remote.Addr() == e.cfg.VirtualDNS {
 		return
 	}
-	if _, name := e.decide(c.Owner, c.Remote.Addr(), c.Domain); name != c.Route {
+	if _, name := e.decide(c.Owner, c.Remote.Addr()); name != c.Route {
 		hangUp()
 	}
 }
 
-func (e *Engine) decide(owner int, remote netip.Addr, domain string) (Dialer, string) {
+func (e *Engine) decide(owner int, remote netip.Addr) (Dialer, string) {
 	if e.cfg.Decide == nil {
 		return e.cfg.Dialer, ""
 	}
-	return e.cfg.Decide(owner, remote, domain)
+	return e.cfg.Decide(owner, remote)
 }
 
 // DNSStats returns the current DNS counters.

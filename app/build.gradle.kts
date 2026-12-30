@@ -21,14 +21,20 @@ android {
         // grants another permission. That would break them for every app behind the VPN.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.13.0"
+        versionCode = 15
+        versionName = "0.14.0"
     }
 
     signingConfigs {
         getByName("debug") {
             if (!debugKeystore.isNullOrEmpty()) storeFile = file(debugKeystore)
         }
+    }
+
+    // An encrypted list for Google Play, which free app stores do not accept.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildFeatures {

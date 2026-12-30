@@ -1,21 +1,20 @@
-// Package routing finds the way that belongs to a destination.
+// Package routing finds the way that belongs to a destination address.
 package routing
 
 import (
 	"errors"
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
 )
 
-// MaxEntries limits how many networks and domains ParseList accepts.
-const MaxEntries = 20_000
+// MaxNetworks limits how many networks ParseList accepts.
+const MaxNetworks = 20_000
 
 var (
 	errNotANetwork = errors.New("not an IP address or network")
 	errEverything  = errors.New("a route cannot cover all addresses")
-	errTooMany     = errors.New("too many entries")
+	errTooMany     = errors.New("too many networks")
 )
 
 // ParseNetwork reads a network such as 10.0.0.0/8. A single address is a
@@ -48,73 +47,35 @@ type BadLine struct {
 	Err  error
 }
 
-// List is what ParseList has read.
-type List struct {
-	Networks []netip.Prefix
-	Domains  []string
-	Bad      []BadLine
-}
-
-// Len returns the number of networks and domains.
-func (l *List) Len() int {
-	return len(l.Networks) + len(l.Domains)
-}
-
-func (l *List) String() string {
-	parts := make([]string, 0, l.Len())
-	for _, network := range l.Networks {
-		if network.IsSingleIP() {
-			parts = append(parts, network.Addr().String())
-		} else {
-			parts = append(parts, network.String())
-		}
-	}
-	for _, domain := range l.Domains {
-		parts = append(parts, FormatDomain(domain))
-	}
-	return strings.Join(parts, ",")
-}
-
-// ParseList reads networks and domains separated by lines, commas, semicolons
-// or spaces. Text after # is ignored. Duplicates are dropped.
-func ParseList(text string) List {
-	var list List
-	seenNetworks, seenDomains := map[netip.Prefix]bool{}, map[string]bool{}
+// ParseList reads networks separated by lines, commas, semicolons or spaces.
+// Text after # is ignored. Duplicates are dropped.
+func ParseList(text string) (networks []netip.Prefix, bad []BadLine) {
+	seen := map[netip.Prefix]bool{}
 	number := 0
 	for line := range strings.Lines(text) {
 		number++
 		line, _, _ = strings.Cut(line, "#")
 		for _, s := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(",; \t\r\n\ufeff", r) }) {
 			network, err := ParseNetwork(s)
-			var domain string
-			if err == errNotANetwork {
-				domain, err = ParseDomain(s)
+			if err == nil && len(networks) >= MaxNetworks {
+				return networks, append(bad, BadLine{number, s, errTooMany})
 			}
-			switch {
-			case err != nil:
-				list.Bad = append(list.Bad, BadLine{number, s, err})
-			case domain != "" && seenDomains[domain] || domain == "" && seenNetworks[network]:
-			case list.Len() >= MaxEntries:
-				list.Bad = append(list.Bad, BadLine{number, s, errTooMany})
-				return list
-			case domain != "":
-				seenDomains[domain] = true
-				list.Domains = append(list.Domains, domain)
-			default:
-				seenNetworks[network] = true
-				list.Networks = append(list.Networks, network)
+			if err != nil {
+				bad = append(bad, BadLine{number, s, err})
+			} else if !seen[network] {
+				seen[network] = true
+				networks = append(networks, network)
 			}
 		}
 	}
-	return list
+	return networks, bad
 }
 
-// Table maps networks and domains to targets.
+// Table maps networks to targets.
 type Table struct {
 	targets map[netip.Prefix]string
 	// The sizes of all networks, the most specific first.
-	bits    []int
-	domains map[string]string
+	bits []int
 }
 
 // Add sends network to target. If the network is already there, the first
@@ -153,6 +114,5 @@ func (t *Table) Clone() Table {
 	for network, target := range t.targets {
 		c.Add(network, target)
 	}
-	c.domains = maps.Clone(t.domains)
 	return c
 }

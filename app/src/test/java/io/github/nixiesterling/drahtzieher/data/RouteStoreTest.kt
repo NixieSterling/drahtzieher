@@ -22,6 +22,12 @@ class RouteStoreTest {
     }
 
     @Test
+    fun ignoresDomainsOfAnOlderVersion() {
+        val old = "1\t1\tdirect\tabc.de\t\n2\t1\tblock\t10.0.0.0/8,.lan,fd00::/8,example.com\tMixed"
+        assertEquals(listOf(Route(2, "Mixed", "10.0.0.0/8,fd00::/8", "block")), decodeRoutes(old))
+    }
+
+    @Test
     fun tunnelTargets() {
         assertEquals("Home", tunnelOf(tunnelTarget("Home")))
         for (other in listOf("tunnel", "direct", "block")) assertNull(tunnelOf(other))

@@ -23,11 +23,7 @@ func TestParseNetwork(t *testing.T) {
 }
 
 func TestParseList(t *testing.T) {
-	list := ParseList("\ufeff10.0.0.0/8, 192.0.2.1 # office\r\n\n# comment\nwrong Example.com *.example.com 10.1.0.0/8;2001:db8::/32\n0.0.0.0/0")
-	networks, bad := list.Networks, list.Bad
-	if got := list.String(); got != "10.0.0.0/8,192.0.2.1,2001:db8::/32,example.com" {
-		t.Errorf("list = %s", got)
-	}
+	networks, bad := ParseList("\ufeff10.0.0.0/8, 192.0.2.1 # office\r\n\n# comment\nwrong 10.1.0.0/8;2001:db8::/32\n0.0.0.0/0")
 	if len(networks) != 3 || networks[2].String() != "2001:db8::/32" {
 		t.Errorf("networks = %v", networks)
 	}
@@ -35,11 +31,11 @@ func TestParseList(t *testing.T) {
 		t.Errorf("bad = %+v", bad)
 	}
 	var many strings.Builder
-	for i := range MaxEntries + 10 {
+	for i := range MaxNetworks + 10 {
 		many.WriteString(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String() + "\n")
 	}
-	if list := ParseList(many.String()); list.Len() != MaxEntries || len(list.Bad) != 1 {
-		t.Errorf("%d entries, %d bad", list.Len(), len(list.Bad))
+	if networks, bad := ParseList(many.String()); len(networks) != MaxNetworks || len(bad) != 1 {
+		t.Errorf("%d networks, %d bad", len(networks), len(bad))
 	}
 }
 

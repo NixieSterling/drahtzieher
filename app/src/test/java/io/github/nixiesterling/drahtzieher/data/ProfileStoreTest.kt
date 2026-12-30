@@ -22,13 +22,13 @@ class ProfileStoreTest {
     }
 
     @Test
-    fun networkDecides() {
-        val assignments = Assignments(mapOf("Home" to 2L), otherWifi = 3, mobile = 4)
+    fun onlyKnownWifisSwitch() {
+        val assignments = Assignments(mapOf("Home" to 2L))
         assertEquals(2, assignments.profileFor(Place.Wifi("Home")))
-        assertEquals(3, assignments.profileFor(Place.Wifi("home")))
+        assertEquals(1, assignments.profileFor(Place.Wifi("home")))
         // An unknown name must never count as a known network.
-        assertEquals(3, assignments.profileFor(Place.Wifi(null)))
-        assertEquals(4, assignments.profileFor(Place.Mobile))
+        assertEquals(1, assignments.profileFor(Place.Wifi(null)))
+        assertEquals(1, assignments.profileFor(Place.Mobile))
     }
 
     @Test
