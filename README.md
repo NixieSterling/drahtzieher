@@ -11,6 +11,15 @@ recorded for Wireshark.
 
 See the [user guide](docs/guide.md) for how to use it.
 
+## Installing
+
+Drahtzieher has its own [F-Droid repository](https://github.com/NixieSterling/fdroid), which
+also provides updates. In F-Droid, open **Settings → Repositories** and add this address:
+
+```
+https://nixiesterling.github.io/fdroid/repo?fingerprint=962880A9DEA324CC7F4AE7D4A883296990D66A3BA43BA1D0ED73BE50BDD9688D
+```
+
 ## Technology
 
 - **Kotlin** for the user interface and Android integration
