@@ -8,8 +8,10 @@ plugins {
 val debugKeystore = providers.environmentVariable("DRAHTZIEHER_DEBUG_KEYSTORE").orNull
 
 // Releases have one APK for each architecture, because the core is large. Without
-// the property, the APK contains all architectures that core.aar has.
-val abis = listOf("x86_64", "arm64-v8a")
+// the property, the APK contains all architectures that core.aar has. Stores offer the
+// highest version code that fits. x86_64 comes last, because such devices often accept ARM
+// apps, too, but the core crashes there. ARM devices never accept x86_64.
+val abis = listOf("arm64-v8a", "x86_64")
 val abi = providers.gradleProperty("abi").orNull
 require(abi == null || abi in abis) { "unknown architecture: $abi" }
 
@@ -27,9 +29,9 @@ android {
         // grants another permission. That would break them for every app behind the VPN.
         //noinspection OldTargetApi
         targetSdk = 36
-        // The last digit is the architecture, so newer phones get the best APK.
-        versionCode = 17 * 10 + abis.indexOf(abi) + 1
-        versionName = "0.16.0"
+        // The last digit is the architecture, see above.
+        versionCode = 18 * 10 + abis.indexOf(abi) + 1
+        versionName = "0.16.1"
         if (abi != null) ndk { abiFilters += abi }
     }
 
