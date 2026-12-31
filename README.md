@@ -35,7 +35,8 @@ also has an APK attached.
 
 ## Contributing
 
-Bug reports and ideas are welcome as issues. Pull requests are
+Bug reports and ideas are welcome as issues. Please report security problems
+privately, as described in the [security policy](SECURITY.md). Pull requests are
 limited to the maintainer.
 
 ## License
