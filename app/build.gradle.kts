@@ -28,8 +28,8 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         // The last digit is the architecture, so newer phones get the best APK.
-        versionCode = 16 * 10 + abis.indexOf(abi) + 1
-        versionName = "0.15.0"
+        versionCode = 17 * 10 + abis.indexOf(abi) + 1
+        versionName = "0.16.0"
         if (abi != null) ndk { abiFilters += abi }
     }
 

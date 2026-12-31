@@ -24,6 +24,7 @@ import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.data.Place
 import io.github.nixiesterling.drahtzieher.data.Profile
 import io.github.nixiesterling.drahtzieher.data.ProfileStore
+import io.github.nixiesterling.drahtzieher.data.WifiSecurity
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 
 /** What the UI needs to know about profiles. It is read again after each change. */
@@ -94,6 +95,15 @@ fun ProfileSection(profiles: Profiles) {
 
 @Composable
 internal fun placeName(place: Place) = when (place) {
-    is Place.Wifi -> place.name?.let { stringResource(R.string.place_wifi, it) } ?: stringResource(R.string.place_unknown_wifi)
+    is Place.Wifi -> place.name?.let {
+        stringResource(
+            when (place.security) {
+                WifiSecurity.PROTECTED -> R.string.place_wifi
+                WifiSecurity.UNPROTECTED -> R.string.place_unprotected_wifi
+                WifiSecurity.UNKNOWN -> R.string.place_unchecked_wifi
+            },
+            it,
+        )
+    } ?: stringResource(R.string.place_unknown_wifi)
     Place.Mobile -> stringResource(R.string.place_mobile)
 }
