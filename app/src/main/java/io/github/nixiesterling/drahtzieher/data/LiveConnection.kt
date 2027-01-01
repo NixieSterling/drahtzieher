@@ -2,6 +2,7 @@ package io.github.nixiesterling.drahtzieher.data
 
 import io.github.nixiesterling.drahtzieher.core.mobile.Connection
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
+import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 
 /** A connection as the live view shows it, independent of the core. */
 data class LiveConnection(
@@ -16,12 +17,14 @@ data class LiveConnection(
     val tunnel: String,
     val state: Long,
     val error: String,
+    val list: String,
     val started: Long,
     val ended: Long,
     val sent: Long,
     val received: Long,
 ) {
     val isDns get() = protocol == "DNS"
+    val isBlocked get() = route == Mobile.RouteBlocked
 
     /** Whether [text] occurs in the app, the domain or the address. */
     fun matches(text: String): Boolean {
@@ -54,6 +57,7 @@ private fun Connection.toLive(apps: AppDirectory) = LiveConnection(
     tunnel = tunnel,
     state = state,
     error = error,
+    list = list,
     started = started,
     ended = ended,
     sent = sent,

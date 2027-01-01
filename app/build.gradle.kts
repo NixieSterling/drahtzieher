@@ -30,8 +30,8 @@ android {
         //noinspection OldTargetApi
         targetSdk = 36
         // The last digit is the architecture, see above.
-        versionCode = 18 * 10 + abis.indexOf(abi) + 1
-        versionName = "0.16.1"
+        versionCode = 19 * 10 + abis.indexOf(abi) + 1
+        versionName = "0.17.0"
         if (abi != null) ndk { abiFilters += abi }
     }
 

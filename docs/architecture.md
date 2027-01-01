@@ -101,7 +101,7 @@ second gVisor network stack that turns connections back into packets.
 ## Profiles
 
 A profile is a set of settings: selected tunnel, routes, app rules, blocked protocols and
-DNS servers. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
+the DNS servers and filter. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
 
 - **Automatic:** `PlaceWatcher` follows the current network. Known Wi-Fis can
   have a profile. Everywhere else, the default one is used. Changing it replaces the core without a gap.
@@ -124,6 +124,12 @@ The engine checks every DNS query, over UDP and TCP, before it passes it on.
 - **Small in memory:** `core/blocklist` only keeps a 64-bit hash of each domain. A million
   domains need 8 MB.
 - **Start:** Loading large lists takes a moment. Early queries wait up to 4 seconds for it.
+- **Downloads:** The app bypasses the VPN, so its own connections would also bypass the tunnel.
+  That is why the core downloads the lists, on the way of apps without a rule
+  (`core/mobile/download.go`). A new file only replaces the old one if it is a usable list.
+- **Settings:** `FilterSettings` belongs to the profile. `BlocklistStore` keeps the files, which all
+  profiles share. `DnsFilter` loads them and looks for updates while the VPN is on.
+- **Missing lists do not stop DNS:** Names are then looked up without them.
 - **Firefox:** With a filter, `use-application-dns.net` does not exist. This tells Firefox not to
   switch to its own DNS servers.
 
