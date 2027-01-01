@@ -42,27 +42,91 @@ func emptyAnswer(query []byte, hideIPv4, hideIPv6 bool) []byte {
 	if !hideIPv4 && !hideIPv6 {
 		return nil
 	}
+	answer := reply(query)
+	if answer == nil {
+		return nil
+	}
+	if t := answer.Questions[0].Type; !(hideIPv4 && t == dnsmessage.TypeA || hideIPv6 && t == dnsmessage.TypeAAAA) {
+		return nil
+	}
+	return pack(answer)
+}
+
+// How many seconds apps remember that a name is blocked. It is short, so that
+// exceptions work soon.
+const blockedTTL = 10
+
+// noSuchName answers a query with "this name does not exist", or returns nil if
+// the query is broken.
+func noSuchName(query []byte) []byte {
+	answer := reply(query)
+	if answer == nil {
+		return nil
+	}
+	answer.RCode = dnsmessage.RCodeNameError
+	// Without this record, apps would ask again and again.
+	root := dnsmessage.MustNewName(".")
+	answer.Authorities = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: root, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: blockedTTL},
+		Body:   &dnsmessage.SOAResource{NS: root, MBox: root, Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, MinTTL: blockedTTL},
+	}}
+	return pack(answer)
+}
+
+// reply returns an answer without any records, or nil if the query is broken.
+func reply(query []byte) *dnsmessage.Message {
 	var p dnsmessage.Parser
 	header, err := p.Start(query)
 	if err != nil {
 		return nil
 	}
 	q, err := p.Question()
-	if err != nil || !(hideIPv4 && q.Type == dnsmessage.TypeA || hideIPv6 && q.Type == dnsmessage.TypeAAAA) {
+	if err != nil {
 		return nil
 	}
-	answer := dnsmessage.Message{
+	return &dnsmessage.Message{
 		Header: dnsmessage.Header{
 			ID: header.ID, Response: true, OpCode: header.OpCode,
 			RecursionDesired: header.RecursionDesired, RecursionAvailable: true,
 		},
 		Questions: []dnsmessage.Question{q},
 	}
-	packed, err := answer.Pack()
+}
+
+func pack(m *dnsmessage.Message) []byte {
+	packed, err := m.Pack()
 	if err != nil {
 		return nil
 	}
 	return packed
+}
+
+// answerAliases returns the names that the name in a DNS answer leads to.
+func answerAliases(answer []byte) []string {
+	var p dnsmessage.Parser
+	if _, err := p.Start(answer); err != nil || p.SkipAllQuestions() != nil {
+		return nil
+	}
+	var names []string
+	for {
+		h, err := p.AnswerHeader()
+		if err != nil {
+			return names
+		}
+		if h.Type != dnsmessage.TypeCNAME {
+			if p.SkipAnswer() != nil {
+				return names
+			}
+			continue
+		}
+		r, err := p.CNAMEResource()
+		if err != nil {
+			return names
+		}
+		if name := cleanName(r.CNAME.String()); name != "" {
+			names = append(names, name)
+		}
+	}
 }
 
 // answerAddrs returns the addresses in a DNS answer.

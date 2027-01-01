@@ -64,6 +64,8 @@ func FuzzServerName(f *testing.F) {
 		}
 		queryName(data)
 		answerAddrs(data)
+		answerAliases(data)
+		noSuchName(data)
 	})
 }
 

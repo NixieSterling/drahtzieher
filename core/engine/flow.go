@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,8 +47,9 @@ func source(id stack.TransportEndpointID) netip.AddrPort {
 }
 
 // record adds a connection to the log and finds out in the background which app
-// it belongs to. That has to start while the connection exists.
-func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
+// it belongs to. That has to start while the connection exists. The protocol is
+// for display, and the transport is TCP or UDP.
+func (e *Engine) record(protocol, transport string, id stack.TransportEndpointID) *entry {
 	src, dst := source(id), destination(id)
 	entry := e.log.add(protocol, dst)
 	if e.cfg.Owner == nil {
@@ -55,7 +58,7 @@ func (e *Engine) record(protocol string, id stack.TransportEndpointID) *entry {
 	}
 	go func() {
 		defer close(entry.owned)
-		entry.setOwner(e.cfg.Owner(protocol, src, dst))
+		entry.setOwner(e.cfg.Owner(transport, src, dst))
 	}()
 	return entry
 }
@@ -71,7 +74,11 @@ func (e *Engine) dial(entry *entry, network string, dst netip.AddrPort) (net.Con
 
 func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	dst := destination(r.ID())
-	entry := e.record("TCP", r.ID())
+	if dst == netip.AddrPortFrom(e.cfg.VirtualDNS, dnsPort) {
+		e.acceptTCPDNS(r)
+		return
+	}
+	entry := e.record("TCP", "TCP", r.ID())
 
 	// Connect outside first. If that fails, the app gets an honest refusal
 	// instead of a connection that breaks right away.
@@ -100,22 +107,17 @@ func (e *Engine) dialTCP(entry *entry, dst netip.AddrPort) (net.Conn, error) {
 		return e.dial(entry, "tcp", dst)
 	}
 	entry.awaitOwner()
-	if dst.Port() != dnsPort {
-		return nil, errors.New("the virtual DNS server only offers DNS")
+	return nil, errors.New("the virtual DNS server only offers DNS")
+}
+
+func (e *Engine) acceptTCPDNS(r *tcp.ForwarderRequest) {
+	id := r.ID() // gone after Complete
+	var wq waiter.Queue
+	ep, err := r.CreateEndpoint(&wq)
+	r.Complete(err != nil)
+	if err == nil {
+		go e.serveDNS(gonet.NewTCPConn(&wq, ep), "tcp", id)
 	}
-	// The name is not known yet, so zones do not apply. Queries over TCP are rare.
-	err := errNoDNS
-	resolver := e.resolver()
-	for _, server := range resolver.Servers {
-		var conn net.Conn
-		ctx, cancel := context.WithTimeout(e.ctx, dnsTimeout)
-		conn, err = resolver.Dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(server, dnsPort).String())
-		cancel()
-		if err == nil {
-			return conn, nil
-		}
-	}
-	return nil, err
 }
 
 // handleUDP runs on the packet loop, so everything slow moves to a goroutine.
@@ -132,10 +134,10 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 	}
 	local := gonet.NewUDPConn(&wq, ep)
 	if isDNS {
-		go e.serveDNS(local, r.ID())
+		go e.serveDNS(local, "udp", r.ID())
 		return
 	}
-	entry := e.record("UDP", r.ID())
+	entry := e.record("UDP", "UDP", r.ID())
 	go func() {
 		remote, err := e.dial(entry, "udp", dst)
 		if err != nil {
@@ -148,45 +150,89 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 }
 
 // serveDNS answers the queries of one app socket.
-func (e *Engine) serveDNS(local net.Conn, id stack.TransportEndpointID) {
+func (e *Engine) serveDNS(local net.Conn, network string, id stack.TransportEndpointID) {
 	defer e.track()()
 	defer context.AfterFunc(e.ctx, func() { local.Close() })()
 	defer local.Close()
 
+	var writing sync.Mutex
 	buf := make([]byte, 64*1024)
 	for {
 		local.SetReadDeadline(time.Now().Add(4 * dnsTimeout))
-		n, err := local.Read(buf)
+		n, err := readDNS(local, network, buf)
 		if err != nil {
 			return
 		}
 		query := append([]byte(nil), buf[:n]...)
 		e.sent.Add(int64(n))
-		entry := e.record("DNS", id)
+		entry := e.record("DNS", strings.ToUpper(network), id)
 		entry.sent.Add(int64(n))
-		name := queryName(query)
-		entry.setDomain(name)
 		go func() {
-			answer, err := e.exchangeDNS(name, query)
-			if err != nil {
-				e.dnsFailed.Add(1)
-				e.dnsError.Store(&err)
-				entry.failed(err)
-				return
+			if answer := e.answerDNS(entry, network, query); answer != nil {
+				writing.Lock()
+				defer writing.Unlock()
+				writeDNS(local, network, answer)
 			}
-			e.dnsAnswered.Add(1)
-			e.received.Add(int64(len(answer)))
-			entry.received.Add(int64(len(answer)))
-			entry.ended()
-			if name != "" {
-				e.log.learnNames(name, answerAddrs(answer))
-			}
-			local.Write(answer)
 		}()
 	}
 }
 
-func (e *Engine) exchangeDNS(name string, query []byte) ([]byte, error) {
+// answerDNS answers a query and writes down the result. It returns nil if that fails.
+func (e *Engine) answerDNS(entry *entry, network string, query []byte) []byte {
+	name := queryName(query)
+	entry.setDomain(name)
+	answer, list, err := e.filterDNS(name, network, query)
+	if err != nil {
+		e.dnsFailed.Add(1)
+		e.dnsError.Store(&err)
+		entry.failed(err)
+		return nil
+	}
+	e.received.Add(int64(len(answer)))
+	entry.received.Add(int64(len(answer)))
+	if list != "" {
+		e.dnsBlocked.Add(1)
+		entry.blocked(list)
+		return answer
+	}
+	e.dnsAnswered.Add(1)
+	entry.ended()
+	if name != "" {
+		e.log.learnNames(name, answerAddrs(answer))
+	}
+	return answer
+}
+
+// filterDNS answers a query, unless the filter blocks the name. In that case it
+// returns the responsible list, and the answer says that the name does not exist.
+func (e *Engine) filterDNS(name, network string, query []byte) (answer []byte, list string, err error) {
+	filter := e.currentFilter()
+	if filter == nil || name == "" {
+		answer, err = e.exchangeDNS(name, network, query)
+		return answer, "", err
+	}
+	if list = filter.Match(name); list == "" {
+		answer, err = e.exchangeDNS(name, network, query)
+		if err != nil || filter.Allows(name) {
+			return answer, "", err
+		}
+		// Trackers hide behind names of the website that only lead to theirs.
+		for _, alias := range answerAliases(answer) {
+			if list = filter.Match(alias); list != "" {
+				break
+			}
+		}
+	}
+	if list != "" {
+		if refusal := noSuchName(query); refusal != nil {
+			return refusal, list, nil
+		}
+		return nil, "", errors.New("the filter cannot answer this query")
+	}
+	return answer, "", nil
+}
+
+func (e *Engine) exchangeDNS(name, network string, query []byte) ([]byte, error) {
 	if answer := emptyAnswer(query, e.hideIPv4.Load(), e.hideIPv6.Load()); answer != nil {
 		return answer, nil
 	}
@@ -194,29 +240,49 @@ func (e *Engine) exchangeDNS(name string, query []byte) ([]byte, error) {
 	resolver := e.resolverFor(name)
 	for _, server := range resolver.Servers {
 		var answer []byte
-		if answer, err = e.askDNS(resolver.Dialer, server, query); err == nil {
+		if answer, err = e.askDNS(resolver.Dialer, network, server, query); err == nil {
 			return answer, nil
 		}
 	}
 	return nil, err
 }
 
-func (e *Engine) askDNS(dialer Dialer, server netip.Addr, query []byte) ([]byte, error) {
+func (e *Engine) askDNS(dialer Dialer, network string, server netip.Addr, query []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(e.ctx, dnsTimeout)
 	defer cancel()
-	conn, err := dialer.DialContext(ctx, "udp", netip.AddrPortFrom(server, dnsPort).String())
+	conn, err := dialer.DialContext(ctx, network, netip.AddrPortFrom(server, dnsPort).String())
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 	defer context.AfterFunc(e.ctx, func() { conn.Close() })()
 	conn.SetDeadline(time.Now().Add(dnsTimeout))
-	if _, err := conn.Write(query); err != nil {
+	if err := writeDNS(conn, network, query); err != nil {
 		return nil, err
 	}
 	answer := make([]byte, 64*1024)
-	n, err := conn.Read(answer)
+	n, err := readDNS(conn, network, answer)
 	return answer[:n], err
+}
+
+// readDNS reads a message into buf, which must have room for 64 KB. Over TCP,
+// its length comes first.
+func readDNS(c net.Conn, network string, buf []byte) (int, error) {
+	if network == "udp" {
+		return c.Read(buf)
+	}
+	if _, err := io.ReadFull(c, buf[:2]); err != nil {
+		return 0, err
+	}
+	return io.ReadFull(c, buf[:binary.BigEndian.Uint16(buf)])
+}
+
+func writeDNS(c net.Conn, network string, message []byte) error {
+	if network != "udp" {
+		message = append(binary.BigEndian.AppendUint16(nil, uint16(len(message))), message...)
+	}
+	_, err := c.Write(message)
+	return err
 }
 
 // track counts a connection as active until the returned function is called.

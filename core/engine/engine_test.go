@@ -275,7 +275,11 @@ func TestDNSFallsBackToNextServer(t *testing.T) {
 			t.Fatal(network, err)
 		}
 		defer c.Close()
-		if got := roundTrip(t, c, "query"); got != "query" {
+		query := "query"
+		if network == "tcp" {
+			query = "\x00\x05query"
+		}
+		if got := roundTrip(t, c, query); got != query {
 			t.Errorf("%s: got %q", network, got)
 		}
 	}
