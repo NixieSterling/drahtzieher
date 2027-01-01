@@ -35,7 +35,9 @@ type Connection struct {
 	Route    string
 	State    State
 	// Err is the reason if State is Failed.
-	Err            string
+	Err string
+	// BlockedBy is the list that contains the name, for DNS queries.
+	BlockedBy      string
 	Started, Ended time.Time
 	Sent, Received int64
 }
@@ -162,6 +164,10 @@ func (e *entry) ended() {
 
 func (e *entry) failed(err error) {
 	e.update(func(c *Connection) { c.State, c.Err, c.Ended = Failed, reason(err), time.Now() })
+}
+
+func (e *entry) blocked(list string) {
+	e.update(func(c *Connection) { c.State, c.BlockedBy, c.Ended = Failed, list, time.Now() })
 }
 
 // awaitOwner waits for the owner. The rules need it, and Android only knows it

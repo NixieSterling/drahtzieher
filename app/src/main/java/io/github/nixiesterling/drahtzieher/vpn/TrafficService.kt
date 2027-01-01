@@ -12,6 +12,8 @@ import android.location.LocationManager
 import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.nixiesterling.drahtzieher.MainActivity
@@ -19,6 +21,7 @@ import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Engine
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.DnsSettings
+import io.github.nixiesterling.drahtzieher.data.FilterSettings
 import io.github.nixiesterling.drahtzieher.data.Place
 import io.github.nixiesterling.drahtzieher.data.ProfileStore
 import io.github.nixiesterling.drahtzieher.data.RuleStore
@@ -29,6 +32,13 @@ import java.net.InetAddress
 class TrafficService : VpnService() {
     private var engine: Engine? = null
     private var watcher: PlaceWatcher? = null
+    private val timer = Handler(Looper.getMainLooper())
+    private val updateLists = object : Runnable {
+        override fun run() {
+            DnsFilter.updateIfDue(this@TrafficService)
+            timer.postDelayed(this, UPDATE_CHECK_INTERVAL)
+        }
+    }
 
     // A newly installed app gets a new UID, so its old rule has to be matched again.
     private val installations = object : BroadcastReceiver() {
@@ -79,6 +89,7 @@ class TrafficService : VpnService() {
         val rules = RuleStore(this)
         val others = store.needed().filter { it != tunnel }.sorted()
         val setup = store.setup(listOfNotNull(tunnel) + others)
+        setup.awaitFilter = FilterSettings(this).enabled
 
         val builder = Builder()
             .setSession(getString(R.string.app_name))
@@ -100,11 +111,14 @@ class TrafficService : VpnService() {
 
         val engine = Mobile.start(device.detachFd(), setup, rules.toCore(), ConnectionOwner(this))
         engine.setCustomDNS(DnsSettings(this).servers)
+        DnsFilter.apply(this, engine)
         CaptureSession.current.value?.let { engine.setCapture(it.capture) }
         stopCore()
         this.engine = engine
         followNetwork(engine)
         VpnState.set(VpnState.On(engine, tunnel, others))
+        // The tunnel needs a moment before the first download can work.
+        timer.postDelayed(updateLists, FIRST_UPDATE_CHECK)
     }
 
     /** Keeps the core informed about the current network and its DNS servers. */
@@ -126,6 +140,7 @@ class TrafficService : VpnService() {
     /** Switches to the profile for the current network, if the user wants that. */
     private fun enter(place: Place) {
         VpnState.enter(place)
+        watcher?.let { DnsFilter.networkChanged(this, it.metered) }
         val store = ProfileStore(this)
         if (!store.automatic) return
         val profile = store.assignments.profileFor(place)
@@ -135,6 +150,8 @@ class TrafficService : VpnService() {
     }
 
     private fun stopCore() {
+        timer.removeCallbacks(updateLists)
+        DnsFilter.networkChanged(this, null)
         watcher?.stop()
         watcher = null
         engine?.stop()
@@ -181,6 +198,8 @@ class TrafficService : VpnService() {
         private const val ACTION_STOP = "io.github.nixiesterling.drahtzieher.STOP"
         private const val CHANNEL_ID = "vpn"
         private const val NOTIFICATION_ID = 1
+        private const val FIRST_UPDATE_CHECK = 10_000L
+        private const val UPDATE_CHECK_INTERVAL = 60 * 60 * 1000L
 
         fun startIntent(context: Context) = Intent(context, TrafficService::class.java)
 

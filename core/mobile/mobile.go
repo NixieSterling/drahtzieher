@@ -23,7 +23,7 @@ import (
 	"github.com/NixieSterling/drahtzieher/core/wireguard"
 )
 
-const version = "0.16.0"
+const version = "0.17.0"
 
 // Addresses inside the VPN. 198.18.0.0/15 is reserved for benchmarks and
 // therefore does not collide with home or company networks.
@@ -160,11 +160,12 @@ func start(vpn io.ReadWriteCloser, setup *Setup, rules *Rules, owners OwnerLooku
 	}
 	var err error
 	e.engine, err = engine.New(engine.Config{
-		Device:     vpn,
-		MTU:        MTU,
-		VirtualDNS: netip.MustParseAddr(DNSAddress),
-		Owner:      ownerFunc(owners),
-		Decide:     e.decide,
+		Device:      vpn,
+		MTU:         MTU,
+		VirtualDNS:  netip.MustParseAddr(DNSAddress),
+		AwaitFilter: setup != nil && setup.AwaitFilter,
+		Owner:       ownerFunc(owners),
+		Decide:      e.decide,
 	})
 	if err != nil {
 		e.closeTunnels()
@@ -283,6 +284,7 @@ type DNSStatus struct {
 	Zones    string
 	Answered int64
 	Failed   int64
+	Blocked  int64
 	// LastError is the reason of the most recent failure.
 	LastError string
 	// Forbidden means Android does not let this app use the network.
@@ -295,7 +297,7 @@ func (e *Engine) DNSStatus() *DNSStatus {
 	resolver := e.chooseDNS()
 	e.dnsMu.Unlock()
 	s := e.engine.DNSStats()
-	status := &DNSStatus{Servers: joinAddrs(resolver.Servers), Answered: s.Answered, Failed: s.Failed}
+	status := &DNSStatus{Servers: joinAddrs(resolver.Servers), Answered: s.Answered, Failed: s.Failed, Blocked: s.Blocked}
 	var zones []string
 	for _, z := range resolver.Zones {
 		zones = append(zones, z.Domain+"\t"+joinAddrs(z.Servers)+"\t"+z.Dialer.(dnsDialer).tunnel)

@@ -18,6 +18,7 @@ Inside the core:
 | `outbound` | Direct connections to the network |
 | `wireguard` | Reads configurations and sends connections through a tunnel |
 | `routing` | Reads networks and finds the most specific route |
+| `blocklist` | Reads lists of domains and finds names in them |
 | `capture` | Records packets in pcap files |
 | `mobile` | Interface to Kotlin |
 
@@ -62,7 +63,7 @@ second gVisor network stack that turns connections back into packets.
   the DNS tab. Without any, they go to the servers of the current network, outside of the tunnel. The app points that out.
 - **DNS for domains:** `DNS = 10.0.0.1, home.lan` means that the server only answers for names
   below `home.lan`, always through this tunnel. If the selected tunnel takes all traffic, it
-  gets the other queries, too. Queries over TCP, which are rare, ignore domains.
+  gets the other queries, too.
 - **Tunnel through tunnel:** With "Connect through", `core/wireguard/bind.go` hands the
   encrypted packets of a tunnel to another one instead of the network. The outer tunnel also
   looks up the name of the server. Packets become smaller to make room for the second
@@ -100,7 +101,7 @@ second gVisor network stack that turns connections back into packets.
 ## Profiles
 
 A profile is a set of settings: selected tunnel, routes, app rules, blocked protocols and
-DNS servers. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
+the DNS servers and filter. `ProfileStore` keeps them apart. Tunnels are shared by all profiles.
 
 - **Automatic:** `PlaceWatcher` follows the current network. Known Wi-Fis can
   have a profile. Everywhere else, the default one is used. Changing it replaces the core without a gap.
@@ -110,6 +111,27 @@ DNS servers. `ProfileStore` keeps them apart. Tunnels are shared by all profiles
 - **Limits:** The name of a Wi-Fi proves nothing, because anyone can use the same one. When
   the network changes, a few packets may still follow the old profile.
 - **Deleted tunnels:** Profiles that had selected the tunnel are blocked, not direct.
+
+## Filter for names
+
+The engine checks every DNS query, over UDP and TCP, before it passes it on.
+
+- **Domains include everything below them:** For `a.b.example`, the filter looks for
+  `a.b.example`, `b.example` and `example`. Exceptions win against all lists.
+- **Blocked names do not exist:** The answer is NXDOMAIN for all record types, so apps do not
+  even try to connect. Apps remember it for 10 seconds.
+- **Aliases:** If the answer leads to a blocked name (CNAME), the query is blocked, too.
+- **Small in memory:** `core/blocklist` only keeps a 64-bit hash of each domain. A million
+  domains need 8 MB.
+- **Start:** Loading large lists takes a moment. Early queries wait up to 4 seconds for it.
+- **Downloads:** The app bypasses the VPN, so its own connections would also bypass the tunnel.
+  That is why the core downloads the lists, on the way of apps without a rule
+  (`core/mobile/download.go`). A new file only replaces the old one if it is a usable list.
+- **Settings:** `FilterSettings` belongs to the profile. `BlocklistStore` keeps the files, which all
+  profiles share. `DnsFilter` loads them and looks for updates while the VPN is on.
+- **Missing lists do not stop DNS:** Names are then looked up without them.
+- **Firefox:** With a filter, `use-application-dns.net` does not exist. This tells Firefox not to
+  switch to its own DNS servers.
 
 ## Live view
 

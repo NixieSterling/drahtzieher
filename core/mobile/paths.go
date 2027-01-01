@@ -14,6 +14,10 @@ import (
 
 // Setup names the tunnels an engine starts with.
 type Setup struct {
+	// AwaitFilter makes early DNS queries wait a moment until Engine.SetFilter is
+	// called, so that none slips through while the lists are loading.
+	AwaitFilter bool
+
 	configs  map[string]*wireguard.Config
 	outers   map[string]string
 	selected string

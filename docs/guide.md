@@ -1,7 +1,7 @@
 # User guide
 
 Drahtzieher sends the traffic of your phone through WireGuard tunnels, directly to the
-network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.16.0.
+network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describes version 0.17.0.
 
 - [First start](#first-start)
 - [Tunnels](#tunnels)
@@ -9,6 +9,7 @@ network, or nowhere. You decide by app, IP network and Wi-Fi. This guide describ
 - [Profiles](#profiles)
 - [Live](#live)
 - [DNS](#dns)
+- [Filter](#filter)
 - [Capture](#capture)
 - [Examples](#examples)
 - [Troubleshooting](#troubleshooting)
@@ -21,7 +22,7 @@ The app has five tabs:
 | VPN | Start and stop, choose the profile and tunnel, block IPv4 or IPv6 |
 | Routing | Rules for networks and apps |
 | Live | See which app connects where |
-| DNS | Choose and check DNS servers |
+| DNS | Choose and check DNS servers, block ads and trackers |
 | Capture | Record packets for Wireshark |
 
 ## First start
@@ -161,8 +162,8 @@ In **Networks**, type an address into "Where does this IP address go?". The app 
 
 ## Profiles
 
-A profile remembers the selected tunnel, routes, app rules, blocked protocols and DNS servers.
-The tunnels themselves are shared by all profiles.
+A profile remembers the selected tunnel, routes, app rules, blocked protocols, DNS servers
+and the DNS filter. The tunnels themselves are shared by all profiles.
 
 ### Adding a profile
 
@@ -197,8 +198,8 @@ On Android 10 and 11, the app cannot check that, so it always uses the default p
 Live shows the last 1000 connections with their app, destination, amount of data and state.
 The list only exists in memory and is gone once the VPN stops.
 
-- Search by app, domain or address. **Open only** hides finished connections, and **Show DNS**
-  includes name lookups.
+- Search by app, domain or address. **Open only** hides finished connections, **Show DNS**
+  includes name lookups, and **Blocked** only shows what rules or the filter have blocked.
 - Tap a connection for its address, port, way and, if it failed, the reason.
 - **Route…** creates a route for its address, and **App rule…** a rule for its app.
 
@@ -216,6 +217,46 @@ DNS servers translate names into addresses. If they do not answer, nearly nothin
 
 **Status** shows the servers in use, answered and failed queries, and the last error. Queries
 are not encrypted unless they go through a tunnel.
+
+## Filter
+
+The filter blocks ads, trackers and dangerous websites by their names. Apps that look up a name
+on a list are told that it does not exist.
+
+1. In **DNS**, turn on **Filter** and tap **Lists…**.
+2. Choose one list for ads and trackers. **Pro** is recommended by its author.
+3. If you like, add a list against dangerous websites.
+4. Close the window. In a Wi-Fi, the lists are downloaded right away. Otherwise tap **Update now**.
+
+The built-in choices are the [lists by HaGeZi](https://github.com/hagezi/dns-blocklists). With
+**Add list**, you can use any other list with an `https://` address. The file may contain plain
+domains, a hosts file or lines such as `||example.com^`.
+
+### If something stops working
+
+1. In **Live**, tap **Blocked** and look for the domain.
+2. Tap it. **Blocked by** names the list. **Allow domain** makes an exception.
+
+Your exceptions and your own blocked domains are at the bottom of **Lists…**. Exceptions win
+against all lists. Apps and websites may remember old answers, so restart them if nothing changes.
+
+### Updates
+
+Choose between daily without mobile data, daily with any network, and only when you tap
+**Update now**. This applies to all profiles. Automatic updates only happen while the VPN is on.
+
+Downloads take the same way as **All other apps**, so they go through the selected tunnel. While
+the VPN is off, **Update now** asks first, because the download then goes past any tunnel.
+
+### What it cannot do
+
+- Apps that use their own encrypted DNS or fixed addresses get around the filter. The list
+  **DoH/VPN/Tor/Proxy Bypass** helps against some of them, but can also block VPN and Tor apps.
+- If **Private DNS** in the Android settings names a provider, the filter sees nothing. Choose
+  **Off** or **Automatic** there.
+- Ads from the same domain as the content stay, such as those on YouTube.
+- There are no exceptions for single apps.
+- If a list is missing or damaged, its domains are not blocked. The **DNS** tab shows that.
 
 ## Capture
 
@@ -264,6 +305,7 @@ packets are recorded before they enter a tunnel.
 | "no answer from …" | Check that the server is running, its address, port and keys, and that the UDP port is open in the router |
 | "answers, but no data comes back" | Check DNS and `AllowedIPs`. The server must forward packets (IP forwarding, NAT) |
 | "the server name of … cannot be found" | Check the spelling of the server name, and DNS |
+| An app or website does not work since the filter is on | Tap **Blocked** in **Live** and allow the domain |
 | An app does not work | Find it in **Live**, tap red entries and read the reason |
 | Wrong profile with **Automatic** | Switch on location, check for "Allow all the time", and compare the exact Wi-Fi name |
 | Printer or NAS out of reach | Add a route for **Current Wi-Fi** to **Direct** |

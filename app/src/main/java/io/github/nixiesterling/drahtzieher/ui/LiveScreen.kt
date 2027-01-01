@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import io.github.nixiesterling.drahtzieher.R
 import io.github.nixiesterling.drahtzieher.core.mobile.Mobile
 import io.github.nixiesterling.drahtzieher.data.AppDirectory
+import io.github.nixiesterling.drahtzieher.data.FilterSettings
 import io.github.nixiesterling.drahtzieher.data.LiveConnection
 import io.github.nixiesterling.drahtzieher.data.Route
 import io.github.nixiesterling.drahtzieher.data.RouteStore
@@ -50,6 +52,7 @@ import io.github.nixiesterling.drahtzieher.data.TunnelStore
 import io.github.nixiesterling.drahtzieher.data.address
 import io.github.nixiesterling.drahtzieher.data.liveConnections
 import io.github.nixiesterling.drahtzieher.data.tunnelTarget
+import io.github.nixiesterling.drahtzieher.vpn.DnsFilter
 import io.github.nixiesterling.drahtzieher.vpn.VpnState
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +66,7 @@ fun LiveScreen(modifier: Modifier = Modifier) {
     var search by rememberSaveable { mutableStateOf("") }
     var openOnly by rememberSaveable { mutableStateOf(false) }
     var showDns by rememberSaveable { mutableStateOf(false) }
+    var blockedOnly by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier.imePadding()) {
         Column(
@@ -77,7 +81,7 @@ fun LiveScreen(modifier: Modifier = Modifier) {
                 label = { Text(stringResource(R.string.live_search)) },
                 singleLine = true,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = openOnly,
                     onClick = { openOnly = !openOnly },
@@ -88,12 +92,18 @@ fun LiveScreen(modifier: Modifier = Modifier) {
                     onClick = { showDns = !showDns },
                     label = { Text(stringResource(R.string.live_show_dns)) },
                 )
+                FilterChip(
+                    selected = blockedOnly,
+                    onClick = { blockedOnly = !blockedOnly },
+                    label = { Text(stringResource(R.string.live_blocked_only)) },
+                )
             }
         }
         when (val state = vpn) {
             is VpnState.On -> key(state) {
                 Connections(state) {
-                    it.matches(search) && (showDns || !it.isDns) && (!openOnly || it.state <= Mobile.StateOpen)
+                    it.matches(search) && (showDns || blockedOnly || !it.isDns) &&
+                        (!blockedOnly || it.isBlocked) && (!openOnly || it.state <= Mobile.StateOpen)
                 }
             }
             else -> Hint(stringResource(R.string.live_needs_vpn))
@@ -216,14 +226,34 @@ private fun Item(
         }
         if (expanded) {
             Details(connection)
-            Row(Modifier.padding(start = 36.dp)) {
+            FlowRow(Modifier.padding(start = 36.dp)) {
                 if (!connection.isDns) TextButton(onClick = onRoute) { Text(stringResource(R.string.live_add_route)) }
                 if (connection.app.packages.isNotEmpty()) {
                     TextButton(onClick = onAppRule) { Text(stringResource(R.string.live_app_rule)) }
                 }
+                DomainButton(connection)
             }
         }
     }
+}
+
+/** Makes an exception for a blocked domain, or blocks it. */
+@Composable
+private fun DomainButton(connection: LiveConnection) {
+    val context = LocalContext.current
+    val settings = remember(connection.id) { FilterSettings(context) }
+    if (connection.domain.isEmpty() || !settings.enabled) return
+    // The list of connections still shows what happened before the change.
+    var changed by remember(connection.id) { mutableStateOf(false) }
+    val block = connection.list.isEmpty()
+    TextButton(
+        enabled = !changed,
+        onClick = {
+            if (block) settings.block(connection.domain) else settings.allow(connection.domain)
+            changed = true
+            DnsFilter.changed(context)
+        },
+    ) { Text(stringResource(if (block) R.string.live_block_domain else R.string.live_allow_domain)) }
 }
 
 @Composable
@@ -244,6 +274,16 @@ private fun Details(connection: LiveConnection) {
             Counter(
                 stringResource(R.string.live_duration),
                 DateUtils.formatElapsedTime((connection.ended - connection.started) / 1000),
+            )
+        }
+        if (connection.list.isNotEmpty()) {
+            Counter(
+                stringResource(R.string.live_list),
+                when (connection.list) {
+                    Mobile.ListOwn -> stringResource(R.string.filter_own)
+                    Mobile.ListFirefox -> stringResource(R.string.filter_firefox)
+                    else -> connection.list
+                },
             )
         }
         if (connection.error.isNotEmpty()) {
@@ -267,7 +307,7 @@ private fun stateText(connection: LiveConnection) = stringResource(
         Mobile.StateConnecting -> R.string.live_connecting
         Mobile.StateOpen -> R.string.live_open
         Mobile.StateClosed -> if (connection.isDns) R.string.live_answered else R.string.live_closed
-        else -> if (connection.route == Mobile.RouteBlocked) R.string.live_blocked else R.string.live_failed
+        else -> if (connection.isBlocked) R.string.live_blocked else R.string.live_failed
     },
 )
 

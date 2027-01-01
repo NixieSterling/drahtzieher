@@ -23,7 +23,7 @@ func ownerFunc(owners OwnerLookup) func(string, netip.AddrPort, netip.AddrPort) 
 		return nil
 	}
 	return func(protocol string, local, remote netip.AddrPort) int {
-		number := int32(protocolUDP) // DNS, too
+		number := int32(protocolUDP)
 		if protocol == "TCP" {
 			number = protocolTCP
 		}
@@ -47,11 +47,13 @@ type Connection struct {
 	Domain   string // empty if unknown
 	IP       string
 	Port     int32
-	Route    string // empty for DNS
+	Route    string // empty for DNS, unless it is blocked
 	Tunnel   string // the name of the tunnel, if it uses one
 	State    int
 	// Error is the reason if the connection failed.
 	Error string
+	// List is the list that blocked a DNS query, as in Filter, or empty.
+	List string
 	// Started and Ended are in milliseconds since 1970. Ended is 0 until then.
 	Started  int64
 	Ended    int64
@@ -80,11 +82,14 @@ func (c *Connections) Get(i int) *Connection {
 	connection := &Connection{
 		ID: item.ID, Protocol: item.Protocol, UID: int32(item.Owner), Domain: item.Domain,
 		IP: item.Remote.Addr().String(), Port: int32(item.Remote.Port()), Route: item.Route,
-		State: int(item.State), Error: item.Err, Started: item.Started.UnixMilli(),
+		State: int(item.State), Error: item.Err, List: item.BlockedBy, Started: item.Started.UnixMilli(),
 		Sent: item.Sent, Received: item.Received,
 	}
 	if name, ok := tunnelName(item.Route); ok {
 		connection.Route, connection.Tunnel = RouteTunnel, name
+	}
+	if item.BlockedBy != "" {
+		connection.Route = RouteBlocked
 	}
 	if !item.Ended.IsZero() {
 		connection.Ended = item.Ended.UnixMilli()
