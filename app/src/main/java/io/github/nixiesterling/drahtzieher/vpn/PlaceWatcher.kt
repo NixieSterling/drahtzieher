@@ -30,18 +30,23 @@ class PlaceWatcher(
 ) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var current: Network? = null
+
+    /** Whether the network may cost money by the amount of data. */
+    var metered = true
+        private set
+
     private val callback =
         // Without the flag, Android removes the name of the Wi-Fi.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onAvailable(network: Network) = available(network)
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = onPlace(place(capabilities))
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = changed(capabilities)
                 override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = onLinkProperties(properties)
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = available(network)
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = onPlace(place(capabilities))
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = changed(capabilities)
                 override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = onLinkProperties(properties)
             }
         }
@@ -66,6 +71,11 @@ class PlaceWatcher(
     private fun available(network: Network) {
         if (current != null && current != network) onSwitch()
         current = network
+    }
+
+    private fun changed(capabilities: NetworkCapabilities) {
+        metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        onPlace(place(capabilities))
     }
 
     private fun place(capabilities: NetworkCapabilities): Place {

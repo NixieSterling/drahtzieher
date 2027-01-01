@@ -122,12 +122,12 @@ private fun ProtocolSwitches() {
     var blockIPv4 by remember { mutableStateOf(store.blockIPv4) }
     var blockIPv6 by remember { mutableStateOf(store.blockIPv6) }
     Column {
-        ProtocolSwitch(stringResource(R.string.block_ipv4), stringResource(R.string.block_ipv4_detail), blockIPv4) {
+        LabeledSwitch(stringResource(R.string.block_ipv4), stringResource(R.string.block_ipv4_detail), blockIPv4) {
             store.blockIPv4 = it
             blockIPv4 = it
             VpnState.applyRules(context)
         }
-        ProtocolSwitch(stringResource(R.string.block_ipv6), stringResource(R.string.block_ipv6_detail), blockIPv6) {
+        LabeledSwitch(stringResource(R.string.block_ipv6), stringResource(R.string.block_ipv6_detail), blockIPv6) {
             store.blockIPv6 = it
             blockIPv6 = it
             VpnState.applyRules(context)
@@ -136,7 +136,7 @@ private fun ProtocolSwitches() {
 }
 
 @Composable
-private fun ProtocolSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun LabeledSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

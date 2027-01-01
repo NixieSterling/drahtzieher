@@ -124,6 +124,9 @@ fun DnsScreen(modifier: Modifier = Modifier) {
         Text(stringResource(R.string.dns_unencrypted), style = MaterialTheme.typography.bodySmall)
 
         HorizontalDivider()
+        FilterSection()
+
+        HorizontalDivider()
         Text(stringResource(R.string.dns_status), style = MaterialTheme.typography.titleMedium)
         when (val state = vpn) {
             is VpnState.On -> Status(state)
@@ -153,6 +156,7 @@ private fun Status(state: VpnState.On) {
             }
         }
         Counter(stringResource(R.string.dns_answered), "%,d".format(status.answered))
+        Counter(stringResource(R.string.dns_blocked), "%,d".format(status.blocked))
         Counter(stringResource(R.string.dns_failed), "%,d".format(status.failed))
         if (status.lastError.isNotEmpty()) {
             Text(
