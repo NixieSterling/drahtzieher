@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NixieSterling/drahtzieher/core/blocklist"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -37,6 +38,8 @@ const (
 	queueSize = 1024
 	// How long a query waits for the first DNS servers.
 	resolverWait = 2 * time.Second
+	// How long a query waits for the first filter. Apps give up after 5 seconds.
+	filterWait = 4 * time.Second
 )
 
 // Dialer opens the outgoing side of a connection.
@@ -54,8 +57,11 @@ type Config struct {
 	// VirtualDNS is the DNS server the phone sees. The engine forwards
 	// queries to the resolver set with SetResolver.
 	VirtualDNS netip.Addr
-	// Owner returns the UID of the app that opened a connection from local to
-	// remote, or UnknownOwner. It may be nil and may be slow.
+	// AwaitFilter makes queries wait a moment for the first call of SetFilter,
+	// because loading large lists takes longer than starting.
+	AwaitFilter bool
+	// Owner returns the UID of the app that opened a TCP or UDP connection from
+	// local to remote, or UnknownOwner. It may be nil and may be slow.
 	Owner func(protocol string, local, remote netip.AddrPort) int
 	// Decide picks the way for a connection of the app owner to remote. The name
 	// is for display. Call Reconsider when it starts to decide differently.
@@ -98,7 +104,7 @@ type Stats struct {
 
 // DNSStats counts the queries sent to VirtualDNS.
 type DNSStats struct {
-	Answered, Failed int64
+	Answered, Failed, Blocked int64
 	// LastError is the reason of the most recent failure.
 	LastError error
 }
@@ -113,14 +119,18 @@ type Engine struct {
 	loops  sync.WaitGroup
 	dns    atomic.Pointer[Resolver]
 	tap    atomic.Pointer[func([]byte)]
-	log    *connectionLog
+	filter atomic.Pointer[blocklist.Filter]
+	// filtered is closed once it is known what to filter.
+	filtered     chan struct{}
+	filteredOnce sync.Once
+	log          *connectionLog
 
 	active, total  atomic.Int64
 	sent, received atomic.Int64
 
-	dnsAnswered, dnsFailed atomic.Int64
-	dnsError               atomic.Pointer[error]
-	hideIPv4, hideIPv6     atomic.Bool
+	dnsAnswered, dnsFailed, dnsBlocked atomic.Int64
+	dnsError                           atomic.Pointer[error]
+	hideIPv4, hideIPv6                 atomic.Bool
 }
 
 // New starts forwarding. The engine owns cfg.Device, even if New fails.
@@ -129,7 +139,10 @@ func New(cfg Config) (*Engine, error) {
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), ""), log: newConnectionLog()}
+	e := &Engine{cfg: cfg, stack: s, link: channel.New(queueSize, uint32(cfg.MTU), ""), log: newConnectionLog(), filtered: make(chan struct{})}
+	if !cfg.AwaitFilter {
+		e.SetFilter(nil)
+	}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	if err := e.configureStack(); err != nil {
 		e.cancel()
@@ -183,6 +196,22 @@ func (e *Engine) configureStack() error {
 // SetResolver replaces the servers that answer queries sent to VirtualDNS.
 func (e *Engine) SetResolver(r Resolver) {
 	e.dns.Store(&r)
+}
+
+// SetFilter replaces the filter for names. Without one, all are allowed.
+func (e *Engine) SetFilter(f *blocklist.Filter) {
+	e.filter.Store(f)
+	e.filteredOnce.Do(func() { close(e.filtered) })
+}
+
+// currentFilter returns the filter, or nil. It waits a moment for the first one.
+func (e *Engine) currentFilter() *blocklist.Filter {
+	select {
+	case <-e.filtered:
+	case <-e.ctx.Done():
+	case <-time.After(filterWait):
+	}
+	return e.filter.Load()
 }
 
 // resolverFor returns the resolver for a name.
@@ -274,7 +303,7 @@ func (e *Engine) decide(owner int, remote netip.Addr) (Dialer, string) {
 
 // DNSStats returns the current DNS counters.
 func (e *Engine) DNSStats() DNSStats {
-	s := DNSStats{Answered: e.dnsAnswered.Load(), Failed: e.dnsFailed.Load()}
+	s := DNSStats{Answered: e.dnsAnswered.Load(), Failed: e.dnsFailed.Load(), Blocked: e.dnsBlocked.Load()}
 	if err := e.dnsError.Load(); err != nil {
 		s.LastError = *err
 	}
